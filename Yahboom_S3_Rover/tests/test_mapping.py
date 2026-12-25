@@ -112,6 +112,29 @@ class Calibration(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "中断"):
                 m.snapshot(0)
 
+    def test_publisher_diagnostics(self):
+        m = object.__new__(cal.Monitor)
+        m.lock = cal.threading.Lock()
+        m.topics = {"odom":"/odom", "scan":"/scan", "status":"/car/status"}
+        counts = {"/odom":2, "/scan":0, "/car/status":1}
+        def endpoints(topic):
+            return [Obj(node_namespace="/", node_name="s3_esp32", topic_type="test",
+                        endpoint_gid=[n, 1]) for n in range(counts[topic])]
+        m.node = Obj(count_publishers=counts.get, get_publishers_info_by_topic=endpoints,
+                     get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=110000000000)))
+        m.data = {"odom":[(i/49,100+i/49,(0.,0.,0.)) for i in range(489)],
+                  "scan":[], "status":[(i/10,None,518) for i in range(100)]}
+        out = io.StringIO()
+        with patch.object(cal.time, "monotonic", return_value=10.), patch.object(sys,"stdout",out):
+            with self.assertRaisesRegex(ValueError, "/odom 发布者=2.*/scan 发布者=0"):
+                m.snapshot(0, True)
+            counts["/odom"] = 0
+            with self.assertRaisesRegex(ValueError, "/odom 发布者=0"):
+                m.snapshot(0)
+        for s in ("/odom publishers=2 frames=489 48.9 Hz", "/scan publishers=0 frames=0",
+                  "/car/status publishers=1", "gid=0001", "gid=0101"):
+            self.assertIn(s, out.getvalue())
+
     def test_scan_coverage(self):
         msg = Obj(header=Obj(frame_id="laser_frame"), ranges=[2.]*361,scan_time=.12)
         self.assertTrue(cal.scan_stats(msg)[0])

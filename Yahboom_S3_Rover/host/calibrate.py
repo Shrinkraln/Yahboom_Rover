@@ -169,22 +169,44 @@ class Monitor:
         with self.lock:
             now = time.monotonic()
             data = {k: [r for r in v if r[0] >= start] for k, v in self.data.items()}
+        issues = []
+        clock = self.node.get_clock().now().nanoseconds * 1e-9
         for k, events in data.items():
-            if self.node.count_publishers(self.topics[k]) != 1 or len(events) < 2:
-                raise ValueError(f"{self.topics[k]} 应有一个发布者且持续收到数据，当前 {len(events)} 帧")
+            topic = self.topics[k]
+            count = self.node.count_publishers(topic)
             times = [start] + [e[0] for e in events] + [now]
             gap = max(b-a for a, b in zip(times, times[1:]))
             if verbose:
-                print(f"{self.topics[k]} {len(events)/(now-start):.1f} Hz，最大间隔 {gap:.3f} s")
+                hz = len(events)/max(now-start, 1e-6)
+                print(f"{topic} publishers={count} frames={len(events)} "
+                      f"{hz:.1f} Hz 最大间隔 {gap:.3f} s")
+                try:
+                    endpoints = self.node.get_publishers_info_by_topic(topic)
+                except (NotImplementedError, RuntimeError) as exc:
+                    print("  无法读取端点明细", exc)
+                else:
+                    if len(endpoints) != count:
+                        issues.append(f"{topic} 查询期间发布端点数变化 {count}→{len(endpoints)}")
+                    for ep in endpoints:
+                        name = ep.node_namespace.rstrip("/") + "/" + ep.node_name
+                        print(f"  {name} {ep.topic_type} gid={bytes(ep.endpoint_gid).hex()}")
+            if count != 1:
+                hint = "检查 Agent、域或断线重连" if count == 0 else "排查重复节点或残留会话"
+                issues.append(f"{topic} 发布者={count}，要求 1，{hint}")
+            if len(events) < 2:
+                issues.append(f"{topic} 仅收到 {len(events)} 帧，检查数据流")
+                continue
             if gap > LIMITS[k] or any(e[2] is None for e in events):
-                raise ValueError(k + " 数据中断或无效，本次不用于校准")
+                issues.append(topic + " 数据中断或无效，本次不用于校准")
             if k != "status":
                 ts = [e[1] for e in events]
                 if any(b < a or b-a > LIMITS[k] for a, b in zip(ts, ts[1:])):
-                    raise ValueError(k + " 时间戳跳变")
-                age = self.node.get_clock().now().nanoseconds * 1e-9 - ts[-1]
-                if abs(age) > .6 or age < -.1:
-                    raise ValueError(f"{k} 时钟差 {age:.2f}s，检查 micro-ROS 对时")
+                    issues.append(topic + " 时间戳跳变")
+                age = clock - ts[-1]
+                if not -.1 <= age <= .6:
+                    issues.append(f"{topic} 时钟差 {age:.2f}s，检查 micro-ROS 对时")
+        if issues:
+            raise ValueError("；".join(issues))
         statuses = [e[2] for e in data["status"]]
         for code in statuses:
             reason = code & 255

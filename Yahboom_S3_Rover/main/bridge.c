@@ -149,6 +149,20 @@ static void session(void)
         why="address";
         goto done;
     }
+    // A reconnect can use a new UDP port while the Agent still holds the old
+    // session. Keep the XRCE identity stable per board, independent of DHCP.
+    uint8_t mac[6];
+    if (esp_wifi_get_mac(WIFI_IF_STA,mac)!=ESP_OK) {
+        why="station_mac";
+        goto done;
+    }
+    uint32_t key=((uint32_t)mac[2]<<24) | ((uint32_t)mac[3]<<16) |
+                 ((uint32_t)mac[4]<<8) | mac[5];
+    if (!key) key=0x53000000u | ((uint32_t)mac[0]<<8) | mac[1];
+    if (rmw_uros_options_set_client_key(key,rmw)!=RMW_RET_OK) {
+        why="client_key";
+        goto done;
+    }
     if (rmw_uros_ping_agent_options(500,2,rmw)!=RMW_RET_OK) {
         why="initial_probe";
         goto done;
@@ -186,7 +200,7 @@ static void session(void)
     started=ping;
     read_state(&last);
     on_link(true);
-    ESP_LOGI("ROS","/s3_esp32 online sid=%u",sid);
+    ESP_LOGI("ROS","/s3_esp32 online sid=%u key=sta",sid);
     for (;;) {
         rcl_ret_t rc=rclc_executor_spin_some(&exec,RCL_MS_TO_NS(4));
         if (rc!=RCL_RET_OK && rc!=RCL_RET_TIMEOUT) {
