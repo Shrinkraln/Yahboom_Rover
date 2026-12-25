@@ -29,7 +29,7 @@ menu "Yahboom rover"
     config ROVER_STOP_MM
         int "All-around minimum distance from lidar (mm)"
         range 150 2000
-        default 350
+        default 200
     config ROVER_DUTY_MIN
         int "PWM feedforward deadband /1023 (calibrate on stand)"
         range 0 849

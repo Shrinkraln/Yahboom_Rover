@@ -13,7 +13,7 @@ def summarize(ranges):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument('--mm',type=int,default=350)
+    ap.add_argument('--mm',type=int,default=200)
     args=ap.parse_args()
     os.environ.setdefault('ROS_DOMAIN_ID','20')
     import rclpy
