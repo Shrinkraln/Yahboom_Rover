@@ -296,7 +296,7 @@ footer b{font-weight:500}
   </div>
   <!-- 中列：地图与雷达（同一窗口） -->
   <div class="panel" id="mapPanel">
-    <h2>地图与雷达
+    <h2>代价地图与雷达
       <span class="modebtns">
         <button data-mode="both" class="on">叠加</button>
         <button data-mode="map">只地图</button>
@@ -308,7 +308,7 @@ footer b{font-weight:500}
       <span id="scanStats">等待雷达数据</span>
     </div>
     <div id="mapBox"><canvas id="map"></canvas></div>
-    <div class="maplegend"><span>█ 占据</span><span>· 自由</span><span>▲ 最后位姿（不外推）</span><span id="mapAge">地图：—</span></div>
+    <div class="maplegend"><span style="color:#ff6464">█ 障碍</span><span style="color:#ffb64b">█ 膨胀</span><span>灰蓝 空地 · 黑 未知</span><span id="mapPoint">点击地图取坐标</span><span id="mapAge">地图：—</span></div>
   </div>
   <!-- 右列：相机（固定） + 三件套 -->
   <div class="col">

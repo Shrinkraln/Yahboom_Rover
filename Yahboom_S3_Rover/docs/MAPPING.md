@@ -1,6 +1,66 @@
 # 麦克纳姆底盘校准与未知区域建图
 
-从仓库的 `Yahboom_S3_Rover` 目录执行。使用 ROS 2 Humble、原 Agent、原 X3 和当前四轮固件，无需相机或云端 API。新版检查脚本可先配合旧固件使用。要使用新的上报调度和串口诊断，需重新编译烧录一次。第一轮只做第 1～3 节。脚本没有替实车测量任何参数。
+从仓库的 `Yahboom_S3_Rover` 目录执行。使用 ROS 2 Humble、原 Agent、原 X3 和当前四轮固件，无需相机或云端 API。新版检查脚本可先配合旧固件使用。要使用新的上报调度和串口诊断，需重新编译烧录一次。手推预览可直接看下一节。脚本没有替实车测量任何参数。
+
+## 只读手推建图、保存与地点标注
+
+本阶段不需要重新烧录。只启动一个 Agent，停止旧看板、探索脚本、其他速度源及同话题的 Nav2 代价地图。断开驱动电源并保留编码器、雷达和主控供电。先确认底盘可以轻推，不能强推有阻力的减速箱。手推时用 `ros2 topic echo /odom --field pose.pose.position` 检查坐标是否跟随变化。若不变、方向错误或跳变，先停下排查，不能只靠此流程的雷达数据完成建图。
+
+每个终端从 Yahboom_S3_Rover 执行，先设置环境。
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=20
+```
+
+首次安装依赖，注意系统 Python 的 NumPy 与 SciPy 需要能一起导入。
+
+```bash
+sudo apt install ros-humble-slam-toolbox ros-humble-nav2-map-server ros-humble-tf2-ros python3-scipy python3-numpy
+/usr/bin/python3 -s -c 'from scipy.ndimage import distance_transform_edt'
+```
+
+1. 终端一执行 `bash tools/agent.sh 9999`。已有同一 Agent 就保留它。
+2. 终端二先让车静止，执行以下命令。偏航测法见第 2 节附近的正前、正左检查。preview 使用单位系数，仅供手推试图。正式校准后替换为第 4 节中的配置文件路径。
+
+```bash
+/usr/bin/python3 -s host/calibrate.py check
+# 静态检查通过后，雷达中心相对四轮中心，前、左、上为正，逆时针为正
+read -rp "输入实测 X Y Z（mm）和偏航角（度），空格分隔 " X Y Z A
+bash tools/map.sh preview --laser "$X" "$Y" "$Z" "$A"
+```
+
+3. 终端三执行 `.venv/bin/python stage3/final/web_bridge.py --observe`，打开 http://127.0.0.1:5000 。只读桥没有运动或急停输出，保留相机订阅。沿墙缓慢推行，转弯放慢，回到起点检查是否有双墙、错层或比例失真。未校准时不要用于导航。
+4. 终端四检查 `ros2 topic hz /global_costmap/costmap`，预期约 2 Hz。若没有图，依次排查 /odom、/mapping_scan、/map、/mapping_pose 和 `ros2 run tf2_ros tf2_echo map laser_frame`。地图刷新只表示节点在发布，确认雷达和定位也在更新。
+
+**保存与清理**
+
+- SLAM 生成 5 cm 栅格 /map。每轮目录在终端二打印，首张图立即写到 maps_local/本轮目录/map.npz，之后底图有变化时每 10 秒更新，正常退出再保存。它保存最新完整底图与未知区域，不包含临时层。需要标准 PGM/YAML 时，建图仍在运行时另执行 `bash tools/map.sh save`，该命令生成独立目录。快照用于回看，不能恢复 SLAM 位姿图或重定位。
+- 代价图是本项目的预览节点，使用 nav_msgs/OccupancyGrid。未知为 -1，空地为 0，膨胀为 1～99，障碍为 100。默认 0.30 m 线性膨胀仅用于观察，未测车体安全半径。与 MCU 的 0.20 m 保护相互独立。动态回波使用采样时刻的 TF，叠加模式的原始散点仍沿用车体中心近似。
+- 临时回波在后续累计 5 秒有效观测后过期，间隔超过 0.55 秒不累计。可执行 `ros2 service call /rover/clear_dynamic std_srvs/srv/Trigger '{}'` 清除临时层。新回波可立即重新标记。SLAM 已写入底图的物体仍会显示，采图时尽量移开临时杂物。
+- 默认看板订阅 /global_costmap/costmap，旧流程可用环境变量 MAP_TOPIC=/map。回放时先退出在线建图和看板，以免混合坐标系。
+
+**回放和语义标注**
+
+在两个终端分别启动回放节点和只接收地图的看板。下方 D 选择有 map.npz 的本轮目录。
+
+```bash
+read -erp "输入本轮目录路径 " D
+/usr/bin/python3 -s host/costmap.py replay "$D"
+# 另一个终端
+.venv/bin/python stage3/final/web_bridge.py --replay-only
+```
+
+在回放图点选目标旁边的空地，读出 map 米制坐标。第三个终端执行以下命令。标注会自动显示在图上。标注使用固定底图，避免建图闭环调整导致坐标偏移。
+
+```bash
+read -erp "输入同一目录路径 " D
+read -rp "输入图上选中的 x y（米） " X Y
+/usr/bin/python3 -s host/costmap.py mark "$D" 客厅门口 "$X" "$Y" 客厅入口
+/usr/bin/python3 -s host/costmap.py resolve "$D" "带我去客厅入口"
+```
+
+地点及别名保存在同目录 places.json。看板也可输入同一句话查询。仅做唯一名称或别名匹配，不解析否定、多步意图或视觉目标，不执行动作。导航前仍需在同一地图重定位，结合实时障碍、车体外廓检查目标和路径。
 
 ## 1　检查轮子和尺寸
 
@@ -157,7 +217,7 @@ bash tools/map.sh calibration_local/tile01/scales.json --laser "$X" "$Y" "$Z" "$
 关闭旧看板后，用以下命令在原页面看地图和定位。原有定位栏沿用 AMCL 的显示路径，数据来自 SLAM 的地图坐标位姿。雷达视图仍使用原网页的车体居中近似，雷达安装偏移和 TF 请用 RViz 核对。
 
 ```bash
-POSE_TOPIC=/mapping_pose SCAN_TOPIC=/mapping_scan .venv/bin/python stage3/final/web_bridge.py --live
+.venv/bin/python stage3/final/web_bridge.py --observe
 ```
 
 先手动慢行小回路，检查墙体方向、重影、回到起点的偏差及实测墙距。检查不通过就停车复核坐标系和打滑。建图进程保持运行，在另一终端保存当前地图。

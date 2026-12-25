@@ -11,11 +11,11 @@ if [[ "${1:-}" == save ]]; then
     echo "已保存 $dir"
     exit 0
 fi
-python3 "$root/host/map_tf.py" "$@" &
+/usr/bin/python3 -s "$root/host/map_tf.py" "$@" &
 tf_pid=$!
 cleanup() {
     trap - EXIT INT TERM
-    kill -TERM "$tf_pid" "${slam_pid:-$tf_pid}" 2>/dev/null || true
+    kill -TERM "${cost_pid:-$tf_pid}" "$tf_pid" "${slam_pid:-$tf_pid}" 2>/dev/null || true
     wait || true
 }
 trap cleanup EXIT
@@ -24,4 +24,7 @@ sleep 1
 if ! kill -0 "$tf_pid" 2>/dev/null; then wait "$tf_pid"; exit 1; fi
 "$(ros2 pkg prefix slam_toolbox)/lib/slam_toolbox/async_slam_toolbox_node" --ros-args -r __node:=slam_toolbox --params-file "$root/config/rover_slam.yaml" &
 slam_pid=$!
-wait -n "$tf_pid" "$slam_pid"
+folder="$root/maps_local/$(date +%Y%m%d-%H%M%S)-$$"
+/usr/bin/python3 -s "$root/host/costmap.py" record "$folder" &
+cost_pid=$!
+wait -n "$tf_pid" "$slam_pid" "$cost_pid"

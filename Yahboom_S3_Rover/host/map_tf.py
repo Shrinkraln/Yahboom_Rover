@@ -36,7 +36,7 @@ def main():
     args = ap.parse_args()
     if not all(map(math.isfinite, args.laser)):
         ap.error("雷达参数无效")
-    scales = load_scales(args.profile)
+    scales = (1., 1., 1.) if args.profile == "preview" else load_scales(args.profile)
     os.environ.setdefault("ROS_DOMAIN_ID", "20")
     import rclpy
     from rclpy.qos import qos_profile_sensor_data

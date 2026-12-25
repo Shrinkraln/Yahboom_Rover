@@ -51,6 +51,7 @@ const directions=Array.from(document.querySelectorAll("#pad [data-dir]"));
 let jogChoice="",jogBusy=false;
 function jogBlock(){
   if(!socket?.connected || !car || Date.now()-lastStatus>1200)return "等待桥接服务连接";
+  if(car.mode==="observe")return "只读建图";
   if(car.mode==="agent")return "由外部 Agent 控制";
   if(car.local_estop || estopArmed)return "急停处理中或已锁定";
   if(!car.live)return "";
@@ -64,7 +65,7 @@ function jogBlock(){
   return "";
 }
 function renderJog(){
-  $("jog").hidden=car?.mode==="agent";
+  $("jog").hidden=["agent","observe"].includes(car?.mode);
   const block=jogBlock();
   if(block && jogChoice)clearReview();
   $("stepMs").disabled=!!block || jogBusy;
@@ -168,8 +169,21 @@ function roverStatus(m){
   $("send").disabled=!!m.local_estop;
   if(m.local_estop || m.live && m.age>.45)clearReview();
   renderCar();
+  const observe=m.mode==="observe";
+  $("estop").hidden=observe;
+  $("estop").disabled=observe;
+  $("cancel").hidden=ext||observe;
+  if(observe)$("simChip").textContent="只读建图";
   if(routeMode===m.mode)return;
   routeMode=m.mode;
+  sampleButtons.forEach(b=>b.hidden=observe);
+  $("send").textContent=observe?"查询地点":"发送指令";
+  if(observe){
+    $("route").textContent="仅匹配已标注地点和别名 · 不发送控制指令";
+    $("instr").placeholder="例如，带我去客厅门口";
+    document.querySelector('[data-mode="map"]').click();
+    return;
+  }
   if(ext){
     $("route").textContent="经桥发布 /agent/instruction · 桥打时间戳入 chain.jsonl";
     $("instr").placeholder=defaultPrompt;
@@ -201,7 +215,7 @@ function startConnect(ioCtor, target){
     connChip.textContent = "连接断开（页面仍在 · 数据冻结）";
     connChip.classList.add("bad");
   });
-  socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (m.src||"?"); drawScene(); });
+  socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (routeMode==="observe" && m.src==="amcl"?"SLAM":m.src||"?"); drawScene(); });
   socket.on("map", m => { lastMs.map = Date.now(); streamCount.map++; mapInfo = m; drawScene(); });
   socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; updateScanView(); });
   socket.on("image", m => { lastMs.image = Date.now(); streamCount.image++; camImg.style.transform=m.rotate===180?"rotate(180deg)":"none"; camImg.src = m.src; camImg.hidden = false; camPh.hidden = true; });
@@ -438,6 +452,18 @@ function w2p(x,y){
   return [left+(dx*Math.cos(a)+dy*Math.sin(a))*scale/mapInfo.resolution,
     top+mapInfo.height*scale-(-dx*Math.sin(a)+dy*Math.cos(a))*scale/mapInfo.resolution];
 }
+mapCv.addEventListener("click",e=>{
+  if(!mapInfo || displayMode==="radar" || (displayMode==="both" && lastScan && pose?.src!=="amcl"))return;
+  const rect=mapCv.getBoundingClientRect(), {scale,left,top}=mapLayout();
+  const i=Math.floor(((e.clientX-rect.left)*mapCv.width/rect.width-left)/scale);
+  const j=mapInfo.height-1-Math.floor(((e.clientY-rect.top)*mapCv.height/rect.height-top)/scale);
+  if(i<0||j<0||i>=mapInfo.width||j>=mapInfo.height)return;
+  const v=atob(mapInfo.data).charCodeAt(j*mapInfo.width+i)-128;
+  const dx=(i+.5)*mapInfo.resolution,dy=(j+.5)*mapInfo.resolution,a=mapInfo.yaw||0;
+  const x=mapInfo.origin[0]+dx*Math.cos(a)-dy*Math.sin(a);
+  const y=mapInfo.origin[1]+dx*Math.sin(a)+dy*Math.cos(a);
+  $("mapPoint").textContent="map "+x.toFixed(3)+" "+y.toFixed(3)+" m · "+(v<0?"未知":"代价 "+v);
+});
 function drawGrid(g){
   const {scale,left,top}=mapLayout();
   if(cachedMap!==mapInfo){
@@ -448,11 +474,11 @@ function drawGrid(g){
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const v=bin.charCodeAt(y*w+x)-128,idx=4*((h-y-1)*w+x);
       if(v<0)continue;
-      const occupied=v>50;
-      pixels.data[idx]=occupied?220:132;
-      pixels.data[idx+1]=occupied?228:148;
-      pixels.data[idx+2]=occupied?242:176;
-      pixels.data[idx+3]=occupied?230:71;
+      const t=v/100;
+      pixels.data[idx]=v===100?255:74+180*t;
+      pixels.data[idx+1]=v===100?84:98+82*t;
+      pixels.data[idx+2]=v===100?84:125-65*t;
+      pixels.data[idx+3]=255;
     }
     ctx.putImageData(pixels,0,0);
     cachedMap=mapInfo;
@@ -472,10 +498,19 @@ function drawScene(){
   // 只地图 / 叠加：先画地图
   if (mapInfo){
     drawGrid(g);
+    g.save();
+    g.fillStyle="#78ffe1";
+    g.font=(13*(window.devicePixelRatio||1))+"px sans-serif";
+    for(const p of mapInfo.places||[]){
+      const [x,y]=w2p(p.x,p.y);
+      g.fillRect(x-3,y-3,6,6);
+      g.fillText(p.name,x+6,y-5);
+    }
+    g.restore();
   } else {
     g.fillStyle = "#0A101B"; g.fillRect(0, 0, mapCv.width, mapCv.height);
     g.fillStyle = "#5A6A85"; g.font = "12px ui-monospace, monospace";
-    g.fillText("等待 /map …", 12, 22);
+    g.fillText("等待地图数据 …", 12, 22);
   }
   if (mapInfo && pose && pose.src==="amcl"){   // 位姿（最后一条，不外推）
     const [px, py] = w2p(pose.x, pose.y);
@@ -558,6 +593,14 @@ $("send").addEventListener("click", () => {
   if (!v) return;
   clearReview();$("feedback").textContent="";
   if (!socket?.connected){ showNoBridge(bridgeTarget()); return; }
+  if(routeMode==="observe"){
+    const found=(mapInfo?.places||[]).filter(p=>[p.name,...p.aliases].some(a=>v.includes(a)));
+    const p=found[0];
+    $("feedback").textContent=found.length===1?
+      p.name+" · map ("+p.x.toFixed(2)+", "+p.y.toFixed(2)+") m · 仅查询":
+      "未匹配到唯一地点，请检查名称和别名";
+    return;
+  }
   socket.emit("nl_instruction", {text: v});
   $("instr").value = "";
 });

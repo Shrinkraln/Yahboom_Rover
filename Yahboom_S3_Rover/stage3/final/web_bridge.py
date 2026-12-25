@@ -27,7 +27,7 @@ BRIDGE_PORT = int(os.environ.get("BRIDGE_PORT", "5000"))
 CHAIN_PATH = Path(os.environ.get("CHAIN_PATH", str(HERE / "chain.jsonl")))
 POSE_TOPIC = os.environ.get("POSE_TOPIC", "/amcl_pose")
 ODOM_TOPIC = os.environ.get("ODOM_TOPIC", "/odom")
-MAP_TOPIC = os.environ.get("MAP_TOPIC", "/map")
+MAP_TOPIC = os.environ.get("MAP_TOPIC", "/global_costmap/costmap")
 SCAN_TOPIC = os.environ.get("SCAN_TOPIC", "/scan")
 IMAGE_TOPIC = os.environ.get("IMAGE_TOPIC", "/image_raw")
 EVENTS_TOPIC = os.environ.get("EVENTS_TOPIC", "/agent/plan_events")
@@ -260,6 +260,7 @@ class Bridge:
         self.counters = {}        # 各源计数（sender 线程折算 hz）
         self.sent_at = {}         # 节流时间戳
         self.last_hz_t = time.time()
+        self.places = []
         self.map_stamp = None     # /map 变化判定（变化才发，T10 节流口径）
         self.map_dirty = False
         self.amcl_seen = False    # 位姿源标注（诚实标注：真值栈用 odom）
@@ -319,6 +320,17 @@ class Bridge:
             payload={k:ev[k] for k in ("answer","yolo","image_path","consistent") if k in ev}
             self.on_plan_event(SimpleNamespace(data=json.dumps(dict(type="vision",**payload))))
 
+    def on_places(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if isinstance(data, list) and all(isinstance(p, dict) and p.get("frame") == "map"
+                    and isinstance(p.get("name"), str) and isinstance(p.get("aliases"), list)
+                    and all(isinstance(a, str) for a in p["aliases"])
+                    and all(math.isfinite(p[k]) for k in ("x", "y")) for p in data):
+                self.places = data
+        except (KeyError, TypeError, ValueError):
+            self.places = []
+
     def on_map(self, msg):
         if self._first["map"]:
             self._first["map"] = False
@@ -330,7 +342,7 @@ class Bridge:
             orientation=getattr(msg.info.origin,"orientation",None)
             yaw=2*math.atan2(orientation.z,orientation.w) if orientation else 0.0
             self.latest["map"] = {
-                "yaw":yaw,
+                "yaw":yaw, "places":self.places,
                 "width": msg.info.width, "height": msg.info.height,
                 "resolution": float(msg.info.resolution),
                 "origin": [msg.info.origin.position.x, msg.info.origin.position.y],
@@ -506,6 +518,7 @@ adapter=None
 car_halt=None
 group=os.getenv("ROVER_GROUP","G14")
 cam_topic=os.getenv("JPEG_TOPIC","/espRos/esp32camera")
+replay_only=False
 raw_camera=False
 web_owner=None
 web_lock=threading.RLock()
@@ -610,6 +623,8 @@ def on_nl_instruction(data):
     if not isinstance(text,str) or not 0<len(text.strip())<=300:
         socketio.emit("notice",{"text":"指令长度须为 1～300 字"},to=sid)
         return
+    if mode=="observe":
+        return
     if mode=="agent":
         if "急停" in text or "estop" in text.lower():
             return on_estop()
@@ -658,6 +673,7 @@ def cancel_motion(data=None):
 
 @socketio.on("estop")
 def on_estop(data=None):
+    if mode=="observe": return
     if adapter:
         adapter.stop(True)
     else:
@@ -681,10 +697,16 @@ def attach_ros(node):
     from rclpy.qos import QoSProfile,DurabilityPolicy,ReliabilityPolicy,qos_profile_sensor_data
     q=QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE,durability=DurabilityPolicy.TRANSIENT_LOCAL)
     node.create_subscription(OccupancyGrid,MAP_TOPIC,bridge.on_map,q)
+    if MAP_TOPIC=="/global_costmap/costmap":
+        node.create_subscription(String,"/mapping_places",bridge.on_places,q)
+    if mode=="observe" and replay_only: return
     for cls,topic,cb in [(PoseWithCovarianceStamped,POSE_TOPIC,bridge.on_amcl),
                          (Odometry,ODOM_TOPIC,bridge.on_odom),(LaserScan,SCAN_TOPIC,bridge.on_scan),
                          (Image,IMAGE_TOPIC,bridge.on_image) if raw_camera else (CompressedImage,cam_topic,bridge.on_jpeg)]:
         node.create_subscription(cls,topic,cb,qos_profile_sensor_data)
+    if mode=="observe":
+        node.create_subscription(UInt32,"/car/status",bridge.on_car,qos_profile_sensor_data)
+        return
     pub_estop=node.create_publisher(String,ESTOP_TOPIC,10)
     node.create_subscription(Imu,"/imu",bridge.on_wheels,qos_profile_sensor_data)
     if mode!="agent":
@@ -708,8 +730,10 @@ def make_dashboard(controller,port):
     return server
 
 def main():
-    global mode,adapter,raw_camera
+    global mode,adapter,raw_camera,POSE_TOPIC,SCAN_TOPIC,replay_only
     p=argparse.ArgumentParser()
+    p.add_argument("--replay-only",action="store_true",help="只接收地图和地点，隔离实时传感器")
+    p.add_argument("--observe",action="store_true",help="只读建图看板")
     p.add_argument("--live",action="store_true",help="connect to ROS and publish to hardware")
     p.add_argument("--cloud",action="store_true",help="use compatible cloud API instead of offline grammar")
     p.add_argument("--agent",action="store_true",help="external course Agent owns ROS instructions, requires --live")
@@ -717,13 +741,21 @@ def main():
     p.add_argument("--mcp",action="store_true",help="serve MCP stdio and web on one shared controller")
     args=p.parse_args()
     raw_camera=args.raw
+    replay_only=args.replay_only
+    if replay_only: args.observe=True
     if args.agent and (not args.live or args.cloud or args.mcp):
         p.error("--agent requires --live and owns the instruction path, omit --cloud and --mcp")
     mode="agent" if args.agent else ("live" if args.live else "sim")+("-cloud" if args.cloud else "-offline")
+    if args.observe:
+        if args.live or args.agent or args.cloud or args.mcp:
+            p.error("--observe is read-only, omit control flags")
+        mode="observe"
+        POSE_TOPIC=os.getenv("POSE_TOPIC","/mapping_pose")
+        SCAN_TOPIC=os.getenv("SCAN_TOPIC","/mapping_scan")
     from werkzeug.serving import make_server
     # Reserve the port before enabling any real publisher.
     server=make_server("127.0.0.1",BRIDGE_PORT,app,threaded=True)
-    if args.agent:
+    if args.observe or args.agent:
         import rclpy
         rclpy.init(args=[])
         node=rclpy.create_node("web_bridge")
