@@ -1,0 +1,157 @@
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+import time
+from types import SimpleNamespace as Obj
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
+import calibrate as cal
+import explore
+import map_tf
+
+
+def trials():
+    rows = []
+    for a in cal.ACTIONS:
+        i = "xyw".index(a[0])
+        sign = 1 if a[1] == "+" else -1
+        for v in (.99, 1, 1.01):
+            p = [0., 0., 0.]
+            p[i] = (400 if i != 2 else 60) * sign
+            rows.append({"action": a, "odom": p,
+                         "actual": [z*v*s for z,s in zip(p, (1.02, .8, .95))]})
+    return rows
+
+
+class Calibration(unittest.TestCase):
+    def test_counts(self):
+        self.assertEqual(cal.wheel_counts([0]*4,[0,5200,0,0],1),1040)
+        for ticks in ([0,-5200,0,0], [5200,0,0,0], [10,5200,0,0]):
+            with self.assertRaises(ValueError):
+                cal.wheel_counts([0]*4,ticks,1)
+
+    def test_axes_and_wrapping(self):
+        d = cal.delta((2., 1., math.pi/2), (1., 1., math.pi/2))
+        self.assertAlmostEqual(d[0], 0.)
+        self.assertAlmostEqual(d[1], 1.)
+        self.assertAlmostEqual(math.degrees(cal.delta((0,0,math.radians(179)),
+                                                      (0,0,math.radians(-178)))[2]), 3.)
+
+    def test_bad_trials(self):
+        for actual in [[-400,0,0], [5,0,0], [400,80,0], [400,0,9], [math.nan,0,0]]:
+            with self.assertRaises(ValueError):
+                cal.evaluate("x+", [400,0,0], actual)
+        rows = trials()
+        self.assertTrue(cal.summarize(rows[:-1])[2])
+        rows[1]["actual"][0] = 320
+        self.assertTrue(cal.summarize(rows)[2])
+
+    def test_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            rows = trials()
+            path = p / "runs.jsonl"
+            path.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            with patch("builtins.print"):
+                self.assertTrue(cal.report(p))
+            self.assertEqual(map_tf.load_scales(p/"scales.json"), [1.02,.8,.95])
+            path.write_text("")
+            with self.assertRaises(ValueError):
+                map_tf.load_scales(p/"scales.json")
+
+    def test_body_frame_integration(self):
+        pose = (0,0,math.pi/2)
+        out = map_tf.integrate(pose, (0,0,0), (0,1,0), (1,.8,.9))
+        self.assertAlmostEqual(out[0], -.8)
+        self.assertAlmostEqual(out[1], 0.)
+        out = map_tf.integrate(pose, (0,0,3.1), (0,0,-3.1), (1,.8,.9))
+        self.assertAlmostEqual(out[2], math.pi/2+(2*math.pi-6.2)*.9)
+
+    def test_static_monitor(self):
+        m = object.__new__(cal.Monitor)
+        m.lock = cal.threading.Lock()
+        m.topics = {k: "/"+k for k in cal.LIMITS}
+        m.node = Obj(count_publishers=lambda k: 1, get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=101000000000)))
+        ts = [i/10 for i in range(11)]
+        m.data = {"odom":[(t,100+t,(0.,0.,0.)) for t in ts],
+                  "scan":[(t,100+t,(True,.8)) for t in ts],
+                  "status":[(t,None,512+6) for t in ts]}
+        with patch.object(cal.time, "monotonic", return_value=1.):
+            self.assertFalse(m.snapshot(0)[1])
+            m.data["status"][4] = (.4,None,512+5)
+            with self.assertRaisesRegex(ValueError, "OBSTACLE"):
+                m.snapshot(0)
+            m.data["status"][4] = (.4,None,512+256)
+            self.assertTrue(m.snapshot(0)[1])
+            m.data["odom"] = m.data["odom"][5:]
+            with self.assertRaisesRegex(ValueError, "中断"):
+                m.snapshot(0)
+
+    def test_scan_coverage(self):
+        msg = Obj(header=Obj(frame_id="laser_frame"), ranges=[2.]*361,scan_time=.12)
+        self.assertTrue(cal.scan_stats(msg)[0])
+        msg.ranges[30:60] = [0.]*30
+        self.assertFalse(cal.scan_stats(msg)[0])
+
+
+class Exploration(unittest.TestCase):
+    def test_nearest_frontier(self):
+        grid = np.zeros((60,60), dtype=np.int8)
+        grid[:,50:] = -1
+        for yaw, direction in [(0,"前进"),(math.pi/2,"右移"),(math.pi,"后退")]:
+            name, target, _ = explore.frontier(grid,.05,(25,30),yaw,.3)
+            self.assertEqual(name, direction)
+            self.assertLess(target[0], 50)
+            self.assertEqual(grid[target[1],target[0]], 0)
+
+    def test_blocked(self):
+        grid = np.zeros((60,60), dtype=np.int8)
+        self.assertIsNone(explore.frontier(grid,.05,(15,30),0,.3))
+        grid[:,50:] = -1
+        grid[:,32] = 100
+        grid[27:33,32] = 0
+        self.assertIsNone(explore.frontier(grid,.05,(15,30),0,.3))
+        with self.assertRaises(ValueError):
+            explore.frontier(grid,.05,(32,30),0,.3)
+
+    def test_freshness_and_near_obstacle(self):
+        node = Obj(count_publishers=lambda k:1,
+                   get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=10000000000)))
+        world = object.__new__(explore.World)
+        world.node, world.clearance = node, .35
+        header = Obj(frame_id="map",stamp=Obj(sec=10,nanosec=0))
+        q = Obj(z=0.,w=1.)
+        m = Obj(header=header, info=Obj(origin=Obj(orientation=q),resolution=.05,width=1,height=1),data=[0])
+        p = Obj(header=header, pose=Obj(pose=Obj(position=Obj(x=0.,y=0.),orientation=q)))
+        scan = Obj(header=Obj(frame_id="laser_frame",stamp=header.stamp), ranges=[1.]*361,scan_time=.12)
+        now = time.monotonic()
+        world.latest = {"/map":(now,m),"/mapping_pose":(now,p),"/mapping_scan":(now,scan)}
+        self.assertEqual(world.read()[1], (0.,0.))
+        scan.ranges[12] = .36
+        with self.assertRaises(ValueError):
+            world.read()
+        scan.ranges[12] = 1.
+        world.latest["/mapping_scan"] = (now-1,scan)
+        with self.assertRaises(ValueError):
+            world.read()
+
+    def test_zero_allowed_when_stale(self):
+        bus = object.__new__(explore.GuardedBus)
+        def stale():
+            raise ValueError("stale")
+        bus.world = Obj(read=stale)
+        with patch.object(explore.RosBus, "send") as send:
+            with self.assertRaises(ValueError):
+                bus.send((.08,0,0))
+            bus.send(explore.ZERO)
+            send.assert_called_once_with(explore.ZERO)
+
+
+if __name__ == "__main__":
+    unittest.main()

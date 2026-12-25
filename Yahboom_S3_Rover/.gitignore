@@ -12,3 +12,7 @@ components/*/micro_ros_dev/
 components/*/esp32_toolchain.cmake
 stage3/final/chain.jsonl
 stage3/final/logs/
+
+# Local ground measurements, calibration and maps
+/calibration_local/
+/maps_local/

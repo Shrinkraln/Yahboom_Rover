@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""麦克纳姆底盘手测校准。只订阅，不创建电机发布者。"""
+import argparse
+import json
+import math
+import os
+import re
+import statistics
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from control import REASONS
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "calibration_local"
+ACTIONS = {"x+": "前进", "x-": "后退", "y+": "左移", "y-": "右移",
+           "w+": "左转", "w-": "右转"}
+AXES = "xyw"
+LIMITS = {"odom": .35, "scan": .45, "status": .45}
+
+
+def wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def pose(msg):
+    p = msg.pose.pose
+    q = p.orientation
+    if (msg.header.frame_id != "odom" or msg.child_frame_id != "base_footprint"
+            or not all(map(math.isfinite, (p.position.x, p.position.y, q.z, q.w)))
+            or abs(math.hypot(q.z, q.w) - 1) > .01):
+        raise ValueError("里程计坐标系或姿态无效")
+    return p.position.x, p.position.y, 2 * math.atan2(q.z, q.w)
+
+
+def delta(start, end, mid=False):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    dw = wrap(end[2] - start[2])
+    a = start[2] + (dw / 2 if mid else 0)
+    c, s = math.cos(a), math.sin(a)
+    return c*dx + s*dy, -s*dx + c*dy, dw
+
+
+def stamp(msg):
+    return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+
+def scan_stats(msg):
+    valid = [(i, r) for i, r in enumerate(msg.ranges) if .05 <= r <= 12]
+    complete = (msg.header.frame_id == "laser_frame" and len(msg.ranges) == 361
+                and len(valid) >= 90 and len({(i % 360)//30 for i, _ in valid}) == 12
+                and .06 <= msg.scan_time <= .32)
+    return complete, min((r for _, r in valid), default=math.inf)
+
+
+def wheel_counts(first, last, wheel, turns=5):
+    if len(first) != 4 or len(last) != 4 or wheel not in range(4) or turns <= 0:
+        raise ValueError("请按 M1～M4 顺序输入四个计数")
+    change = [b-a for a,b in zip(first, last)]
+    if change[wheel] <= 0 or any(abs(x) > 5 for i,x in enumerate(change) if i != wheel):
+        raise ValueError(f"M{wheel+1} 方向或对应关系异常，增量 {change}")
+    return change[wheel] / turns
+
+
+def wheels():
+    print("架空车轮、断开电机驱动电源。保持主控上电，读串口 counts= 后的四个数。")
+    def read(prompt):
+        return [int(v) for v in input(prompt).replace(",", " ").split()]
+    first = read("静止计数 > ")
+    values = []
+    for i, name in enumerate(("左前", "左后", "右前", "右后")):
+        last = read(f"只将 M{i+1} {name} 按车体前进方向转 5 圈，等新计数 > ")
+        values.append(wheel_counts(first, last, i))
+        first = last
+        print(f"M{i+1} 每圈 {values[-1]:.1f} 计数")
+    print("四轮中位数", statistics.median(values), "，预设 1040。请先核对异常轮再改参数。")
+
+
+def evaluate(action, odom, actual):
+    """Both triples in start frame, mm / mm / deg. Never use command duration as truth."""
+    idx = AXES.index(action[0])
+    sign = 1 if action[1] == "+" else -1
+    if not all(math.isfinite(x) for x in (*odom, *actual)):
+        raise ValueError("测量必须为有限数")
+    if min(sign * odom[idx], sign * actual[idx]) < (20 if idx == 2 else 200):
+        raise ValueError("方向不符或行程太小。平移至少 200 mm，旋转至少 20°")
+    for x, y, yaw in (odom, actual):
+        if idx == 2:
+            if abs(yaw) > 120 or math.hypot(x, y) > 40:
+                raise ValueError("旋转超过 120° 或中心漂移超过 40 mm")
+        elif abs(yaw) > 5 or abs((x, y)[1-idx]) > .1 * abs((x, y)[idx]):
+            raise ValueError("转向漂移超过 5° 或串轴超过 10%，先查轮向、压轮和地面")
+    return actual[idx] / odom[idx]
+
+
+def summarize(rows):
+    groups = {a: [] for a in ACTIONS}
+    for row in rows:
+        a = row["action"]
+        if a not in groups:
+            raise ValueError("样本方向无效")
+        groups[a].append(evaluate(a, row["odom"], row["actual"]))
+    scales, issues = [], []
+    for key, values in groups.items():
+        if len(values) < 3:
+            issues.append(f"{key} 缺 {3-len(values)} 次")
+        if values:
+            center = statistics.median(values)
+            if max(values) - min(values) > .1 * center:
+                issues.append(key + " 极差超过中位数的 10%")
+            if not .6 <= center <= 1.4:
+                issues.append(key + " 比例异常，先复核机械参数")
+    for axis in AXES:
+        pair = [statistics.median(groups[k]) for k in (axis+"+", axis+"-") if groups[k]]
+        scales.append(statistics.mean(pair) if pair else None)
+        if len(pair) == 2 and abs(pair[0] - pair[1]) > .1 * scales[-1]:
+            issues.append(axis + " 正反向差异超过 10%")
+    return groups, scales, issues
+
+
+def report(folder):
+    samples = folder / "runs.jsonl"
+    rows = [json.loads(line) for line in samples.read_text().splitlines()] if samples.exists() else []
+    groups, scales, issues = summarize(rows)
+    for key, values in groups.items():
+        extra = ""
+        if values:
+            r = statistics.median(values)
+            extra = f" 实测/里程计={r:.4f} 等效损失={(1-r)*100:+.1f}%"
+        print(key, ACTIONS[key], len(values), "次", extra)
+    profile = folder / "scales.json"
+    if issues:
+        print("暂不输出修正系数，" + "，".join(issues))
+        return False
+    payload = dict(floor=folder.name, scale=dict(zip(AXES, scales)), samples=len(rows))
+    tmp = profile.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2)+"\n")
+    tmp.replace(profile)
+    print("已生成", profile, payload["scale"])
+    return True
+
+
+class Monitor:
+    def __init__(self, node):
+        from nav_msgs.msg import Odometry
+        from sensor_msgs.msg import LaserScan
+        from std_msgs.msg import UInt32
+        from rclpy.qos import qos_profile_sensor_data
+        self.node = node
+        self.lock = threading.Lock()
+        self.data = {k: deque(maxlen=30000) for k in LIMITS}
+        self.topics = {"odom": "/odom", "scan": "/scan", "status": "/car/status"}
+        for key, cls, read in (("odom", Odometry, pose), ("scan", LaserScan, scan_stats),
+                               ("status", UInt32, lambda m: int(m.data))):
+            def callback(msg, k=key, fn=read):
+                try:
+                    value = fn(msg)
+                except ValueError:
+                    value = None
+                timestamp = stamp(msg) if k != "status" else None
+                with self.lock:
+                    self.data[k].append((time.monotonic(), timestamp, value))
+            node.create_subscription(cls, self.topics[key], callback, qos_profile_sensor_data)
+
+    def snapshot(self, start, verbose=False):
+        with self.lock:
+            now = time.monotonic()
+            data = {k: [r for r in v if r[0] >= start] for k, v in self.data.items()}
+        for k, events in data.items():
+            if self.node.count_publishers(self.topics[k]) != 1 or len(events) < 2:
+                raise ValueError(f"{self.topics[k]} 应有一个发布者且持续收到数据，当前 {len(events)} 帧")
+            times = [start] + [e[0] for e in events] + [now]
+            gap = max(b-a for a, b in zip(times, times[1:]))
+            if verbose:
+                print(f"{self.topics[k]} {len(events)/(now-start):.1f} Hz，最大间隔 {gap:.3f} s")
+            if gap > LIMITS[k] or any(e[2] is None for e in events):
+                raise ValueError(k + " 数据中断或无效，本次不用于校准")
+            if k != "status":
+                ts = [e[1] for e in events]
+                if any(b < a or b-a > LIMITS[k] for a, b in zip(ts, ts[1:])):
+                    raise ValueError(k + " 时间戳跳变")
+                age = self.node.get_clock().now().nanoseconds * 1e-9 - ts[-1]
+                if abs(age) > .6 or age < -.1:
+                    raise ValueError(f"{k} 时钟差 {age:.2f}s，检查 micro-ROS 对时")
+        statuses = [e[2] for e in data["status"]]
+        for code in statuses:
+            reason = code & 255
+            if not code & 512 or reason not in (0, 6):
+                name = REASONS[reason] if reason < len(REASONS) else str(reason)
+                raise ValueError("非四轮或保护触发 " + name)
+        if not all(e[2][0] for e in data["scan"]):
+            raise ValueError("雷达覆盖或周期异常")
+        odom = [e[2] for e in data["odom"]]
+        if verbose:
+            print(f"最近回波 {min(e[2][1] for e in data['scan']):.3f} m，静止漂移",
+                  units(delta(odom[0], odom[-1])), "mm / mm / °")
+        tail = [p for t, _, p in data["odom"] if t >= now - .5]
+        if (len(tail) < 3 or any(c & 256 for t, _, c in data["status"] if t >= now-.5)
+                or any(math.dist(p[:2], odom[-1][:2]) > .002 or
+                       abs(wrap(p[2]-odom[-1][2])) > .01 for p in tail)):
+            raise ValueError("车还未停稳，静止一秒后再采样")
+        return odom, any(c & 256 for c in statuses)
+
+
+def units(p):
+    return [round(v, 3) for v in (1000*p[0], 1000*p[1], math.degrees(p[2]))]
+
+
+def measure(monitor, folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    print("仅记录，按 x+ 前进、x- 后退、y+ 左移、y- 右移、w+ 左转、w- 右转。")
+    report(folder)
+    while True:
+        key = input("标好车体中心和朝向，静止后输入方向，q 退出 > ").strip()
+        if key == "q":
+            return
+        if key not in ACTIONS:
+            continue
+        try:
+            _, active = monitor.snapshot(time.monotonic()-1)
+            if active:
+                raise ValueError("起点尚未静止")
+            start = time.monotonic()
+            input("等待一秒后用原看板分步" + ACTIONS[key] + "，停稳一秒，按回车结束 > ")
+            odom, active = monitor.snapshot(start)
+            if not active:
+                raise ValueError("未观测到电机输出")
+            total = sum(abs(wrap(b[2]-a[2])) for a, b in zip(odom, odom[1:]))
+            if total > math.radians(145):
+                raise ValueError("累计转动过大，请缩短行程")
+            observed = units(delta(odom[0], odom[-1]))
+            print("里程计", observed)
+            actual = list(map(float, input("实测 前移mm 左移mm 左转度，反向写负数，空格分隔 > ").split()))
+            if len(actual) != 3:
+                raise ValueError("需要三个数")
+            ratio = evaluate(key, observed, actual)
+            row = dict(time=time.time(), action=key, odom=observed, actual=actual, ratio=ratio)
+            with (folder / "runs.jsonl").open("a", encoding="utf8") as f:
+                f.write(json.dumps(row)+"\n")
+            print(f"本次等效损失 {(1-ratio)*100:+.1f}%")
+            report(folder)
+        except ValueError as e:
+            print("未采纳，", e)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("mode", choices=("wheels", "check", "measure", "report"))
+    ap.add_argument("floor", nargs="?", help="本轮地面和配置标签，例如 tile01")
+    args = ap.parse_args()
+    if args.mode == "wheels":
+        try:
+            wheels()
+            return 0
+        except (ValueError, EOFError, KeyboardInterrupt) as e:
+            print("未完成", e)
+            return 1
+    if args.mode != "check" and not re.fullmatch(r"[\w-]{1,48}", args.floor or ""):
+        ap.error("请给出地面标签，只用字母、数字、汉字、下划线或连字符")
+    folder = DATA / (args.floor or "default")
+    if args.mode == "report":
+        return 0 if report(folder) else 1
+    os.environ.setdefault("ROS_DOMAIN_ID", "20")
+    import rclpy
+    rclpy.init(args=[])
+    node = rclpy.create_node("rover_measure")
+    monitor = Monitor(node)
+    worker = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
+    worker.start()
+    try:
+        print("只读检查。请让车静止 10 秒，勿发运动指令。")
+        time.sleep(1.5)
+        start = time.monotonic()
+        time.sleep(10)
+        points, active = monitor.snapshot(start, True)
+        if active or any(math.dist(p[:2],points[0][:2]) > .003 or
+                         abs(wrap(p[2]-points[0][2])) > .02 for p in points):
+            raise ValueError("检测到运动或编码器漂移")
+        print("静态检查通过。仍需实测车体外廓、制动距离和雷达朝向。")
+        if args.mode == "measure":
+            measure(monitor, folder)
+    except ValueError as exc:
+        print("检查未通过，", exc)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        return 130
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+        worker.join(2)
+        node.destroy_node()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
