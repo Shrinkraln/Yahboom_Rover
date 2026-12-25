@@ -1,6 +1,6 @@
 """Read-only panel checks, no ROS node, GPIO or network client."""
 from pathlib import Path
-import os, sys, tempfile, unittest, time, json
+import os, sys, tempfile, unittest, time, json, math
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 tmp=tempfile.TemporaryDirectory()
@@ -33,6 +33,39 @@ class Panels(unittest.TestCase):
             w.bridge.on_car(NS(data=code))
             m=w.current()
             self.assertEqual((m['reason'],m['active'],m['four']),(name,active,True))
+    def scan(self,values,at=1.,step=math.pi/180):
+        with patch.object(w.time,"monotonic",return_value=at):
+            w.bridge.on_scan(NS(angle_min=-math.pi,angle_increment=step,range_min=.05,
+                                range_max=12.,ranges=values))
+        return w.bridge.latest["scan"]
+
+    def test_isolated_points_and_near_returns(self):
+        points=[0.]*361
+        points[9:12]=[2.,7.,2.03]
+        points[30:33]=[.05,.5,.20]
+        points[50:53]=[float("inf"),float("nan"),13.]
+        scan=self.scan(points)
+        view=w.scan_view(scan)
+        self.assertEqual(view["isolated"],[10])
+        self.assertEqual((view["nearest"],view["valid"]),(.05,6))
+        self.assertEqual(view["ranges"][9:12],[2.,7.,2.03])
+        self.assertNotIn("isolated",scan)
+        self.assertNotIn("_received",view)
+        self.assertNotIn(10,w.scan_view(self.scan(points,1.2),scan)["isolated"])
+        self.assertIn(10,w.scan_view(self.scan(points,1.7),scan)["isolated"])
+        self.assertIn(10,w.scan_view(self.scan(points,1.2,-math.pi/180),scan)["isolated"])
+
+    def test_scan_seam_and_partial_fov(self):
+        for n in (360,361):
+            points=[0.]*n
+            points[-1]=points[1]=3.
+            self.assertEqual(w.scan_view(self.scan(points))["isolated"],[])
+            self.assertEqual(w.scan_view(self.scan(points,step=.005))["isolated"],[1,n-1])
+        points=[0.]*361
+        points[0]=points[-1]=2.
+        self.assertEqual(w.scan_view(self.scan(points))["isolated"],[0,360])
+        self.assertIsNone(w.scan_view(self.scan([]))["nearest"])
+
     def test_map_and_pose(self):
         grid=NS(header=NS(stamp=NS(sec=1,nanosec=2)),data=[0,100,-1,30,0,0],
                 info=NS(width=3,height=2,resolution=.1,origin=NS(position=NS(x=-2,y=3),orientation=NS(z=1,w=0))))

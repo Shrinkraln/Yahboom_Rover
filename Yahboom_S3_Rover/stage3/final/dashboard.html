@@ -120,6 +120,11 @@ header h1 small{color:var(--muted); font-weight:400; margin-left:8px; font-size:
   background:var(--panel2); border:1px solid var(--line); border-radius:99px}
 .modebtns button.on{border-color:var(--mid); color:var(--mid); font-weight:600}
 #mapPanel{flex:1; min-height:0}
+#mapPanel h2{flex-wrap:wrap}
+#scanTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-bottom:7px}
+#scanTools label{display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+#denoise{accent-color:var(--mid)}
+#scanStats{font:11px var(--mono);margin-left:auto}
 #mapBox{flex:1; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden}
 #map{background:#0A101B; border-radius:6px; border:1px solid var(--line); display:block; width:100px; height:100px}  /* 正方形：边长由 fitCanvas 按容器可用尺寸设定 */
 .maplegend{display:flex; gap:14px; font-family:var(--mono); font-size:10px; color:var(--faint); margin-top:5px; flex-wrap:wrap; flex:0 0 auto}
@@ -298,6 +303,10 @@ footer b{font-weight:500}
         <button data-mode="radar">只雷达</button>
       </span>
       <span class="tag" id="poseSrc">—</span></h2>
+    <div id="scanTools">
+      <label title="仅隐藏单帧孤立点。保留 0.5 m 内有效回波。取消勾选查看原始点。"><input type="checkbox" id="denoise" checked>显示去噪</label>
+      <span id="scanStats">等待雷达数据</span>
+    </div>
     <div id="mapBox"><canvas id="map"></canvas></div>
     <div class="maplegend"><span>█ 占据</span><span>· 自由</span><span>▲ 最后位姿（不外推）</span><span id="mapAge">地图：—</span></div>
   </div>

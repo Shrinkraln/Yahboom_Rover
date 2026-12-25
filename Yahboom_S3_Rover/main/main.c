@@ -15,6 +15,7 @@
 static portMUX_TYPE lock=portMUX_INITIALIZER_UNLOCKED;
 static Input demand;
 static State latest={.reason=DISABLED};
+static WheelFault wheel_fault;
 static Scan scan;
 static bool have_scan, agent, wifi;
 static unsigned disconnects;
@@ -114,6 +115,7 @@ static void motion_task(void *arg)
             active|=d.pwm[i]!=0;
         }
         taskENTER_CRITICAL(&lock);
+        if (r==FEEDBACK && !wheel_fault.wheel) wheel_fault=d.fault;
         latest=(State){.at=now,.pose=d.pose,.velocity=d.measured,.reason=r,.active=active};
         memcpy(latest.pwm,d.pwm,sizeof latest.pwm);
         memcpy(latest.ticks,d.counts,sizeof latest.ticks);
@@ -129,6 +131,7 @@ static void wheel_diag_task(void *arg)
     static const char *const names[]={"READY","DISABLED","NO_LINK","NO_SCAN","BLIND",
         "OBSTACLE","TIMEOUT","INVALID","NEED_ZERO","RUN_LIMIT","ESTOP","FEEDBACK","OVERRUN"};
     State prev={0};
+    int64_t next_report=0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(50));
         State s;
@@ -140,6 +143,19 @@ static void wheel_diag_task(void *arg)
                 s.pwm[0],s.pwm[1],s.pwm[2],s.pwm[3],
                 (long long)(s.ticks[0]-prev.ticks[0]),(long long)(s.ticks[1]-prev.ticks[1]),
                 (long long)(s.ticks[2]-prev.ticks[2]),(long long)(s.ticks[3]-prev.ticks[3]));
+        }
+        // Repeat the original snapshot so serial capture may start after the trip.
+        if (s.reason==FEEDBACK && s.at>=next_report) {
+            taskENTER_CRITICAL(&lock);
+            WheelFault f=wheel_fault;
+            taskEXIT_CRITICAL(&lock);
+            ESP_LOGW("wheel_fault","trip_ms=%lld first=M%d cause=%s dt_us=%d low_ms=%d "
+                "ref_mm_s=%d raw_mm_s=%d filtered_mm_s=%d prior_pwm=%d,%d,%d,%d step_dH=%d,%d,%d,%d",
+                (long long)(f.at/1000),f.wheel,f.overspeed?"SPEED_SPIKE":"LOW_OR_REVERSE",
+                (int)lroundf(f.dt*1e6f),(int)lroundf(f.stalled*1000),
+                (int)lroundf(f.ref*1000),(int)lroundf(f.raw*1000),(int)lroundf(f.filtered*1000),
+                f.pwm[0],f.pwm[1],f.pwm[2],f.pwm[3],f.delta[0],f.delta[1],f.delta[2],f.delta[3]);
+            next_report=s.at+3000000;
         }
         prev=s;
     }

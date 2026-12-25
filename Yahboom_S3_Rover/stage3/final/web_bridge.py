@@ -206,6 +206,47 @@ def healthz():
     return "ok\n"
 
 
+def scan_view(scan, previous=None):
+    """Annotate isolated returns for display only. Keep every range and angle intact."""
+    ranges=scan["ranges"]
+    n=len(ranges)
+    step=abs(scan["angle_increment"])
+    lo,hi=scan["range_min"],scan["range_max"]
+    points=[i for i,r in enumerate(ranges) if r>0 and lo<=r<=hi]
+    out=dict(scan)
+    del out["_received"]
+    out.update(valid=len(points),nearest=min((ranges[i] for i in points),default=None),isolated=[])
+    if n<5 or not math.isfinite(step) or step<=0:
+        return out
+    # X3 has 361 slots, with -pi and +pi at the same physical angle.
+    seam=abs((n-1)*step-math.tau)<step*.25
+    circle=seam or abs(n*step-math.tau)<step*.25
+    period=n-1 if seam else n
+    valid=set(points)
+    if seam and n-1 in valid:
+        valid.add(0)
+    old=None
+    if (previous and 0 < scan["_received"]-previous["_received"] <= .4
+            and len(previous["ranges"])==n and all(scan[k]==previous[k] for k in
+                ("angle_min","angle_increment","range_min","range_max","frame_id"))):
+        old=previous["ranges"]
+    def supported(i, r):
+        tolerance=.06+.04*r
+        if old is not None and lo<=old[i]<=hi and old[i]>0 and abs(r-old[i])<=tolerance:
+            return True
+        for offset in (-1,1,-2,2):
+            j=(i+offset)%period if circle else i+offset
+            if j not in valid:
+                continue
+            if lo<=ranges[j]<=hi and ranges[j]>0 and abs(r-ranges[j])<=tolerance:
+                return True
+            if seam and j==0 and lo<=ranges[-1]<=hi and ranges[-1]>0 and abs(r-ranges[-1])<=tolerance:
+                return True
+        return False
+    out["isolated"]=[i for i in points if ranges[i]>.50 and not supported(i,ranges[i])]
+    return out
+
+
 # ---------- 订阅与转发（回调只搬运：stash＋计数，重活全在 sender 线程） ----------
 class Bridge:
     def __init__(self):
@@ -302,6 +343,8 @@ class Bridge:
             log.info("%s 首条收到：%d 束 · range_max=%.2f m", SCAN_TOPIC,
                      len(msg.ranges), msg.range_max)
         self.latest["scan"] = {
+            "_received": time.monotonic(), "frame_id": getattr(getattr(msg,"header",None),"frame_id",""),
+            "range_min": float(getattr(msg,"range_min",.05)),
             "angle_min": float(msg.angle_min), "angle_increment": float(msg.angle_increment),
             "range_max": float(msg.range_max), "ranges": [float(r) if math.isfinite(r) else 0.0 for r in msg.ranges]}
         self.counters["scan"] = self.counters.get("scan", 0) + 1
@@ -362,9 +405,10 @@ class Bridge:
             for key,period in (("pose",0.1),("scan",0.2)):
                 raw=self.latest.get(key)
                 if raw is not None and previous.get(key) is not raw and t-self.sent_at.get(key,0)>=period:
+                    payload=scan_view(raw,previous.get(key)) if key=="scan" else raw
                     previous[key]=raw
                     self.sent_at[key]=t
-                    socketio.emit(key,raw)
+                    socketio.emit(key,payload)
             # 地图：仅变化时发（低频，节流口径溯源：/map 变化才重发）
             if self.map_dirty and t - self.sent_at.get("map", 0) >= 1.0:
                 self.map_dirty = False

@@ -75,8 +75,11 @@ static void motor_replay(int offset, int expected)
         }
     }
     assert(peak==expected);
+    assert(d.fault.wheel==1 && !d.fault.overspeed && d.fault.at==1410000);
+    assert(d.fault.pwm[0]==-peak && d.fault.ref<0 && d.fault.stalled>.4f);
     ticks[2]=3;
     assert(control(&d,g,x,x.received+10000,.01f,ticks)==FEEDBACK && d.counts[2]==3);
+    assert(d.fault.delta[2]==0 && d.fault.at==1410000);
     printf("Left 0.08 m/s no feedback, offset=%d peak=%d/1024 latch=410ms\n",offset,peak);
 }
 static void wheel_signs(void)
@@ -101,9 +104,27 @@ static void wheel_signs(void)
         for(int j=0;j<4;j++)assert(!d.pwm[j]);
     }
 }
+static void fault_snapshot(void)
+{
+    Geometry g={true,.255f,.2042f/1040,512,650};
+    Input x={.enabled=true,.link=true,.valid=true,.covered=true,.received=1000000,.scan_at=1000000};
+    Drive d={0};
+    int ticks[4]={0,0,-80,0};
+    assert(control(&d,g,x,1000000,.01f,ticks)==FEEDBACK);
+    assert(d.fault.overspeed && d.fault.wheel==3 && d.fault.raw < -1.5f && d.fault.delta[2]==-80);
+    d=(Drive){.armed=true,.stalled={0,0,0,.399f},.pwm={251,252,253,254}};
+    x.cmd.x=.08f;
+    ticks[2]=4; ticks[3]=-4;
+    assert(control(&d,g,x,1000000,.01f,ticks)==FEEDBACK);
+    assert(!d.fault.overspeed && d.fault.wheel==4 && d.fault.ref>0 && d.fault.filtered<0);
+    for(int i=0;i<4;i++) assert(!d.pwm[i] && d.fault.pwm[i]==251+i);
+    assert(control(&d,g,x,1010000,.01f,ticks)==FEEDBACK && d.fault.at==1000000);
+    puts("feedback trip snapshot and latch passed");
+}
 int main(int argc,char **argv)
 {
     assert(argc==2);
+    fault_snapshot();
     motor_replay(0,207); motor_replay(512,637); wheel_signs();
     Geometry g={true,.255f,.2042f/1040,0,650};
     for(int i=-10;i<11;i++) for(int j=-10;j<11;j++) for(int k=-10;k<11;k++) {

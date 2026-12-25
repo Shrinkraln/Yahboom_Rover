@@ -21,7 +21,15 @@ typedef struct {
     int64_t scan_at;
     bool covered, near;
 } Input;
+// First FEEDBACK trip, retained until restart. Wheel is 1-based, 0 means none.
 typedef struct {
+    int64_t at;
+    int wheel, pwm[4], delta[4];
+    bool overspeed;
+    float dt, ref, raw, filtered, stalled;
+} WheelFault;
+typedef struct {
+    WheelFault fault;
     bool armed;
     Reason latch;
     int64_t run_at;

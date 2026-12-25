@@ -30,6 +30,17 @@ static Reason stop(Drive *d, Reason why)
     return why;
 }
 
+static Reason feedback_trip(Drive *d, int wheel, int64_t now, float dt,
+                            const int ticks[4], const int prior[4], float raw, float ref)
+{
+    WheelFault *f=&d->fault;
+    *f=(WheelFault){.at=now,.wheel=wheel+1,.dt=dt,.raw=raw,.ref=ref,
+        .overspeed=(ref==0),.filtered=d->filtered[wheel],.stalled=d->stalled[wheel]};
+    memcpy(f->pwm,prior,sizeof f->pwm);
+    memcpy(f->delta,ticks,sizeof f->delta);
+    return stop(d,d->latch=FEEDBACK);
+}
+
 Reason control(Drive *d, Geometry g, Input in, int64_t now, float dt, const int ticks[4])
 {
     // Keep raw counts observable during a latched stop. Never re-arm here.
@@ -37,12 +48,15 @@ Reason control(Drive *d, Geometry g, Input in, int64_t now, float dt, const int 
     if (in.estop) d->latch = ESTOP;
     if (d->latch) return stop(d,d->latch);
     if (!(dt>0 && dt<=0.05f)) return stop(d,OVERRUN);
+    // PWM of the preceding interval, before any wheel is updated this pass.
+    int prior[4];
+    memcpy(prior,d->pwm,sizeof prior);
     float ds[4] = {0};
     for (int i=0; i<(g.four?4:2); i++) {
         ds[i] = ticks[i]*g.metres_per_tick;
         float speed = ds[i]/dt;
         d->filtered[i] += 0.35f*(speed-d->filtered[i]);
-        if (fabsf(speed)>1.5f) return stop(d,d->latch=FEEDBACK);
+        if (fabsf(speed)>1.5f) return feedback_trip(d,i,now,dt,ticks,prior,speed,0);
     }
     Twist b = forward(g,ds);
     float a = d->pose.w+b.w/2;
@@ -81,7 +95,7 @@ Reason control(Drive *d, Geometry g, Input in, int64_t now, float dt, const int 
         // Compensated low-speed commands can also produce substantial duty.
         if ((fabsf(ref)>=0.04f || g.deadband>0) && along<0.01f) d->stalled[i]+=dt;
         else d->stalled[i]=0;
-        if (d->stalled[i]>0.4f) return stop(d,d->latch=FEEDBACK);
+        if (d->stalled[i]>0.4f) return feedback_trip(d,i,now,dt,ticks,prior,ds[i]/dt,ref);
         float e=fabsf(ref)-along;
         float u=g.deadband + (1023-g.deadband)*fabsf(ref)/0.5f + 310*e + d->integral[i];
         if ((u<g.ceiling || e<0) && (u>0 || e>0))

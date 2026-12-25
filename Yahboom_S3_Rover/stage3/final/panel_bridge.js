@@ -23,6 +23,7 @@ document.querySelectorAll(".modebtns button").forEach(b =>
     document.querySelectorAll(".modebtns button").forEach(x => x.classList.remove("on"));
     b.classList.add("on");
     displayMode = b.dataset.mode;
+    $("scanTools").hidden=displayMode==="map";
     drawScene();
   }));
 
@@ -54,6 +55,7 @@ function jogBlock(){
   if(car.local_estop || estopArmed)return "急停处理中或已锁定";
   if(!car.live)return "";
   if(!Number.isFinite(car.age) || car.age>.45)return "等待新的 /car/status";
+  if(car.reason==="FEEDBACK")return "轮速反馈异常已锁定 · 断电检查驱动与编码器，查看串口 wheel_fault";
   if(!["READY","TIMEOUT","NEED_ZERO","RUN_LIMIT"].includes(car.reason))
     return states[car.reason] || "主控未就绪";
   if(!car.matched)return "请检查 /cmd_vel 发布和订阅数量";
@@ -200,7 +202,7 @@ function startConnect(ioCtor, target){
   });
   socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (m.src||"?"); drawScene(); });
   socket.on("map", m => { lastMs.map = Date.now(); streamCount.map++; mapInfo = m; drawScene(); });
-  socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; drawScene(); });
+  socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; updateScanView(); });
   socket.on("image", m => { lastMs.image = Date.now(); streamCount.image++; camImg.style.transform=m.rotate===180?"rotate(180deg)":"none"; camImg.src = m.src; camImg.hidden = false; camPh.hidden = true; });
   socket.on("plan_event", onPlanEvent);
   socket.on("chain", onChain);
@@ -487,18 +489,33 @@ function drawScene(){
   }
   if (displayMode === "both") drawScanOverlay(g);   // 叠加：雷达点画在地图上
 }
+let hiddenBeams=new Set();
+function updateScanView(){
+  if(!lastScan)return;
+  const s=lastScan, clean=$("denoise").checked;
+  hiddenBeams=new Set(clean ? s.isolated : []);
+  const nearest=Number.isFinite(s.nearest) ? s.nearest.toFixed(2)+" m" : "—";
+  const count=clean ? "隐藏 "+hiddenBeams.size+" / "+s.valid+" 点" : "原始 "+s.valid+" 点";
+  $("scanStats").textContent=count+" · 原始最近 "+nearest;
+  drawScene();
+}
+$("denoise").onchange=updateScanView;
+function showBeam(s,i){
+  const r=s.ranges[i];
+  return !hiddenBeams.has(i) && Number.isFinite(r) && r>0 && r>=(s.range_min ?? .05) && r<=s.range_max;
+}
 function drawScanOverlay(g){
   if (!mapInfo || !pose || pose.src!=="amcl" || !lastScan) return;
-  const s = lastScan, mid = cssVar("--mid");
+  const s = lastScan, mid = cssVar("--mid"), near=cssVar("--stem");
   const n = s.ranges.length, step = Math.max(1, Math.floor(n / 1400));
   for (let i = 0; i < n; i += step){
     const r = s.ranges[i];
-    if (!isFinite(r) || r <= 0.05 || r > s.range_max) continue;
+    if (!showBeam(s,i)) continue;
     const a = s.angle_min + i * s.angle_increment + pose.theta;   // 雷达系 → 世界系
     const wx = pose.x + r * Math.cos(a), wy = pose.y + r * Math.sin(a);
     const [px, py] = w2p(wx, wy);
     if (px < 0 || py < 0 || px >= mapCv.width || py >= mapCv.height) continue;
-    g.fillStyle = mid;
+    g.fillStyle = r<=.50 ? near : mid;
     g.fillRect(px - 1, py - 1, 2, 2);
   }
 }
@@ -516,11 +533,12 @@ function drawPolar(g, cv){
   }
   const s = lastScan, n = s.ranges.length, step = Math.max(1, Math.floor(n / 1400));
   const scale = R / Math.max(s.range_max, 1e-6);
-  g.fillStyle = cssVar("--mid");
+  const mid=cssVar("--mid"), near=cssVar("--stem");
   for (let i = 0; i < n; i += step){
     const r = s.ranges[i];
-    if (!isFinite(r) || r <= 0.05 || r > s.range_max) continue;
+    if (!showBeam(s,i)) continue;
     const a = s.angle_min + i * s.angle_increment;
+    g.fillStyle = r<=.50 ? near : mid;
     g.fillRect(cx + r * scale * Math.cos(a) - 1, cy - r * scale * Math.sin(a) - 1, 2, 2);
   }
 }
