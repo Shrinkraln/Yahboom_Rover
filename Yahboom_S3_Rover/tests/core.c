@@ -124,6 +124,9 @@ static void fault_snapshot(void)
 int main(int argc,char **argv)
 {
     assert(argc==2);
+    assert(x3_near(0,200) && x3_near(.19975f,200));
+    assert(x3_near(800*.25f*.001f,200) && !x3_near(.20025f,200));
+    assert(!x3_near(INFINITY,200) && x3_near(.31f,350));
     fault_snapshot();
     motor_replay(0,207); motor_replay(512,637); wheel_signs();
     Geometry g={true,.255f,.2042f/1040,0,650};

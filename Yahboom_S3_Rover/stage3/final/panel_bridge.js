@@ -490,14 +490,18 @@ function drawScene(){
   }
   if (displayMode === "both") drawScanOverlay(g);   // 叠加：雷达点画在地图上
 }
+// Float32 scan values can represent exactly 200 mm as 0.20000000298 m.
+const closeReturn=r=>Number.isFinite(r) && r>0 && r<=.2+1e-6;
 let hiddenBeams=new Set();
 function updateScanView(){
   if(!lastScan)return;
   const s=lastScan, clean=$("denoise").checked;
   hiddenBeams=new Set(clean ? s.isolated : []);
-  const nearest=Number.isFinite(s.nearest) ? s.nearest.toFixed(2)+" m" : "—";
+  const nearest=Number.isFinite(s.nearest) ? s.nearest.toFixed(4)+" m" : "—";
   const count=clean ? "隐藏 "+hiddenBeams.size+" / "+s.valid+" 点" : "原始 "+s.valid+" 点";
-  $("scanStats").textContent=count+" · 原始最近 "+nearest;
+  const close=closeReturn(s.nearest);
+  $("scanStats").style.color=close?"var(--stem)":"";
+  $("scanStats").textContent=count+" · 最近 "+nearest+(close?" · 近障 ≤ 0.20 m":"");
   drawScene();
 }
 $("denoise").onchange=updateScanView;
@@ -516,7 +520,7 @@ function drawScanOverlay(g){
     const wx = pose.x + r * Math.cos(a), wy = pose.y + r * Math.sin(a);
     const [px, py] = w2p(wx, wy);
     if (px < 0 || py < 0 || px >= mapCv.width || py >= mapCv.height) continue;
-    g.fillStyle = r<=.50 ? near : mid;
+    g.fillStyle = closeReturn(r) ? near : mid;
     g.fillRect(px - 1, py - 1, 2, 2);
   }
 }
@@ -539,7 +543,7 @@ function drawPolar(g, cv){
     const r = s.ranges[i];
     if (!showBeam(s,i)) continue;
     const a = s.angle_min + i * s.angle_increment;
-    g.fillStyle = r<=.50 ? near : mid;
+    g.fillStyle = closeReturn(r) ? near : mid;
     g.fillRect(cx + r * scale * Math.cos(a) - 1, cy - r * scale * Math.sin(a) - 1, 2, 2);
   }
 }

@@ -1,6 +1,7 @@
 import io
 import json
 import math
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -28,6 +29,14 @@ def trials():
             rows.append({"action": a, "odom": p,
                          "actual": [z*v*s for z,s in zip(p, (1.02, .8, .95))]})
     return rows
+
+
+def wire_scan(order="<", intensities=0):
+    # Humble CDR: encapsulation, header, seven scalar fields and two sequences.
+    pack = lambda fmt,*args: struct.pack(order+fmt,*args)
+    return (bytes([0, int(order=="<"), 0, 0]) + pack("iII",100,0,12) + b"laser_frame\0" +
+            pack("7fI",-math.pi,math.pi,math.pi/180,0,.125,.05,12,361) +
+            pack("361f",*([2.]*361)) + pack("I",intensities) + bytes(4*intensities))
 
 
 class Calibration(unittest.TestCase):
@@ -177,18 +186,89 @@ class Calibration(unittest.TestCase):
     def test_scan_callback_age(self):
         handlers = {}
         node = MagicMock()
-        node.create_subscription.side_effect = lambda cls, topic, cb, qos: handlers.update({topic: cb})
+        def subscribe(cls, topic, cb, qos, *, raw):
+            self.assertEqual(raw, topic=="/scan")
+            handlers[topic] = cb
+        node.create_subscription.side_effect = subscribe
         node.get_clock().now().nanoseconds = 100150000000
         modules = {key: MagicMock() for key in ("nav_msgs.msg", "sensor_msgs.msg", "std_msgs.msg", "rclpy.qos")}
+        decoder = MagicMock()
+        modules["rclpy.serialization"] = Obj(deserialize_message=decoder)
         with patch.dict(sys.modules, modules):
             monitor = cal.Monitor(node)
+        self.assertEqual([c.kwargs["depth"] for c in modules["rclpy.qos"].QoSProfile.call_args_list],
+                         [8,5,6])
         msg = Obj(header=Obj(frame_id="laser_frame", stamp=Obj(sec=100,nanosec=0)),
                   ranges=[2.]*361, scan_time=.125)
         with patch.object(cal.time, "monotonic", return_value=1.44):
-            handlers["/scan"](msg)
+            decoder.return_value = msg
+            handlers["/scan"](wire_scan())
         received, stamp, value, age = monitor.data["scan"][0]
         self.assertEqual((received, stamp, value), (1.44, 100., (True, 2., .125)))
         self.assertAlmostEqual(age, .15)
+
+        with patch.object(cal.time, "monotonic", return_value=1.5):
+            handlers["/scan"](wire_scan()[:-10])
+            self.assertEqual(decoder.call_count,1)
+            with self.assertRaisesRegex(ValueError,"CDR ranges"):
+                monitor.snapshot(1.3)
+            monitor.begin()
+            self.assertFalse(any(monitor.data.values()))
+
+    def test_scan_lengths(self):
+        raw = wire_scan()
+        self.assertEqual(len(raw),1508)
+        for order in (">","<"):
+            for n in (0,361):
+                cal.check_scan_cdr(wire_scan(order,n))
+        for cut in (0,8,15,16,27,56,59,1400,1503,1507):
+            with self.assertRaises(ValueError):
+                cal.check_scan_cdr(raw[:cut])
+        for pos in (12,56,1504):
+            bad = bytearray(raw)
+            struct.pack_into("<I",bad,pos,2**32-1)
+            with self.assertRaises(ValueError):
+                cal.check_scan_cdr(bad)
+        with self.assertRaisesRegex(ValueError,"intensities"):
+            cal.check_scan_cdr(wire_scan(intensities=361)[:-4])
+
+    def test_history_overwrite_and_near(self):
+        m = object.__new__(cal.Monitor)
+        m.lock = cal.threading.Lock()
+        m.topics = {k: "/"+k for k in cal.LIMITS}
+        m.node = Obj(count_publishers=lambda k: 1, get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=101000000000)))
+        ts = [i/10 for i in range(11)]
+        h = cal.History(10)
+        for t in ts:
+            h.append((t,100+t,(True,.20025,.1),0.))
+        m.data = {"odom":[(t,100+t,(0.,0.,0.),0.) for t in ts], "scan":h,
+                  "status":[(t,None,518,None) for t in ts]}
+        with patch.object(cal.time,"monotonic",return_value=1.):
+            with self.assertRaisesRegex(ValueError, "缓存已覆盖"):
+                m.snapshot(0)
+            self.assertFalse(m.snapshot(.1)[1])
+            h[-1]=(1.,101.,(True,.20000000298,.1),0.)
+            with self.assertRaisesRegex(ValueError, "近障"):
+                m.snapshot(.1)
+
+    def test_short_translation_trial(self):
+        self.assertAlmostEqual(cal.evaluate("x+", [200,0,0], [170,0,0]),.85)
+        self.assertAlmostEqual(cal.evaluate("y-", [0,-195,0], [0,-156,0]),.80)
+        for wheel,actual in ((179,170),(200,119),(200,-180)):
+            with self.assertRaises(ValueError):
+                cal.evaluate("x+",[wheel,0,0],[actual,0,0])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            monitor=MagicMock()
+            monitor.snapshot.side_effect=[([],False), ([(0,0,0),(.2,0,0)],True)]
+            out=io.StringIO()
+            with patch("builtins.input",side_effect=["x+","","175 0 0","q"]), patch.object(sys,"stdout",out):
+                cal.measure(monitor,folder)
+            monitor.begin.assert_called_once()
+            self.assertIn("x+ 1/3",out.getvalue())
+            self.assertNotIn("缺 3 次",out.getvalue())
+            self.assertFalse((folder/"scales.json").exists())
+            self.assertEqual(cal.read_runs(folder)[0]["ratio"],.875)
 
     def test_scan_timing(self):
         m = object.__new__(cal.Monitor)

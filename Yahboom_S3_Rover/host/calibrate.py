@@ -6,6 +6,7 @@ import math
 import os
 import re
 import statistics
+import struct
 import sys
 import threading
 import time
@@ -20,6 +21,11 @@ ACTIONS = {"x+": "前进", "x-": "后退", "y+": "左移", "y-": "右移",
            "w+": "左转", "w-": "右转"}
 AXES = "xyw"
 LIMITS = {"odom": .35, "scan": .45, "status": .45}
+TARGET_MM = 200
+NEAR_M = .2
+# KEEP_LAST is for short transport bursts. These histories only hold summaries.
+DEPTH = {"odom": 8, "scan": 5, "status": 6}
+CAPACITY = {"odom": 3600, "scan": 1800, "status": 1800}
 
 
 def wrap(a):
@@ -85,8 +91,12 @@ def evaluate(action, odom, actual):
     sign = 1 if action[1] == "+" else -1
     if not all(math.isfinite(x) for x in (*odom, *actual)):
         raise ValueError("测量必须为有限数")
-    if min(sign * odom[idx], sign * actual[idx]) < (20 if idx == 2 else 200):
-        raise ValueError("方向不符或行程太小。平移至少 200 mm，旋转至少 20°")
+    wheel, ground = sign * odom[idx], sign * actual[idx]
+    if idx == 2:
+        if min(wheel, ground) < 20:
+            raise ValueError("方向不符或转角不足 20°")
+    elif wheel < .90 * TARGET_MM or ground < .60 * TARGET_MM:
+        raise ValueError("方向不符或距离不足。目标 200 mm，轮算至少 180 mm，实测至少 120 mm")
     for x, y, yaw in (odom, actual):
         if idx == 2:
             if abs(yaw) > 120 or math.hypot(x, y) > 40:
@@ -187,11 +197,18 @@ def compare(reference, target):
     return compared
 
 
-def report(folder):
+def report(folder, *, progress=False):
     rows = read_runs(folder)
     rejected = read_runs(folder, "rejected.jsonl")
-    print(f"地面 {folder.name}，已采纳 {len(rows)} 次，另存未采纳实测 {len(rejected)} 次")
     groups, scales, issues = summarize(rows)
+    if progress and issues:
+        print("采样进度（每方向至少 3 次）", "  ".join(f"{k} {len(v)}/3" for k,v in groups.items()))
+        if any(len(v) > 0 for v in groups.values()):
+            for issue in issues:
+                if " 缺 " not in issue:
+                    print("需复核", issue)
+        return False
+    print(f"地面 {folder.name}，已采纳 {len(rows)} 次，另存未采纳实测 {len(rejected)} 次")
     for key, values in groups.items():
         extra = ""
         if values:
@@ -211,38 +228,95 @@ def report(folder):
     return True
 
 
+class History(deque):
+    """Remember the last eviction so a truncated trial can never pass as complete."""
+    def __init__(self, capacity):
+        super().__init__(maxlen=capacity)
+        self.evicted = -math.inf
+        self.error = ""
+
+    def append(self, record):
+        if len(self) == self.maxlen:
+            self.evicted = self[0][0]
+        super().append(record)
+
+
+def check_scan_cdr(raw):
+    """Check both float32 sequences in a Humble plain CDR LaserScan before decoding."""
+    if len(raw) < 16 or raw[:2] not in (b"\x00\x00", b"\x00\x01"):
+        raise ValueError(f"CDR 头不完整或格式不支持，收到 {len(raw)} B")
+    u32 = struct.Struct("<I" if raw[1] else ">I")
+    # Encapsulation, stamp, aligned frame_id (length includes NUL), seven floats.
+    size = u32.unpack_from(raw, 12)[0]
+    if size != len(b"laser_frame\0") or raw[16:16+size] != b"laser_frame\0":
+        raise ValueError("CDR frame_id 长度或名称异常")
+    pos = 16 + ((size+3) & ~3) + 7*4
+    for name, allowed in (("ranges", (361,)), ("intensities", (0,361))):
+        if pos+4 > len(raw):
+            raise ValueError(f"CDR 缺 {name} 长度，收到 {len(raw)} B")
+        count = u32.unpack_from(raw, pos)[0]
+        pos += 4
+        if count not in allowed or count*4 > len(raw)-pos:
+            raise ValueError(f"CDR {name} 声明 {count} 个 float，剩余 {len(raw)-pos} B")
+        pos += count*4
+    if len(raw) != pos:
+        raise ValueError(f"CDR 帧尾多出 {len(raw)-pos} B")
+
+
 class Monitor:
     def __init__(self, node):
         from nav_msgs.msg import Odometry
         from sensor_msgs.msg import LaserScan
         from std_msgs.msg import UInt32
-        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy, DurabilityPolicy
+        from rclpy.serialization import deserialize_message
         self.node = node
         self.lock = threading.Lock()
-        self.data = {k: deque(maxlen=30000) for k in LIMITS}
+        self.data = {k: History(CAPACITY[k]) for k in LIMITS}
         self.topics = {"odom": "/odom", "scan": "/scan", "status": "/car/status"}
         for key, cls, read in (("odom", Odometry, pose), ("scan", LaserScan, scan_stats),
                                ("status", UInt32, lambda m: int(m.data))):
             def callback(msg, k=key, fn=read):
                 arrived = time.monotonic()
-                timestamp = stamp(msg) if k != "status" else None
-                age = node.get_clock().now().nanoseconds * 1e-9 - timestamp if timestamp is not None else None
+                clock = node.get_clock().now().nanoseconds * 1e-9
+                timestamp = age = None
+                error = ""
                 try:
+                    if k == "scan":
+                        check_scan_cdr(msg)
+                        msg = deserialize_message(msg, LaserScan)
+                    if k != "status":
+                        timestamp = stamp(msg)
+                        age = clock - timestamp
                     value = fn(msg)
                     if k == "scan":
                         value = (*value, msg.scan_time)
-                except ValueError:
+                except (ValueError, RuntimeError, OverflowError, struct.error) as exc:
                     value = None
+                    error = str(exc)[:180]
                 with self.lock:
+                    if error:
+                        self.data[k].error = error
                     self.data[k].append((arrived, timestamp, value, age))
-            node.create_subscription(cls, self.topics[key], callback, qos_profile_sensor_data)
+            qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=DEPTH[key],
+                             reliability=ReliabilityPolicy.BEST_EFFORT,
+                             durability=DurabilityPolicy.VOLATILE)
+            node.create_subscription(cls, self.topics[key], callback, qos, raw=(key=="scan"))
+
+    def begin(self):
+        # Discard pre-trial history only after the previous window was checked.
+        with self.lock:
+            self.data = {k: History(CAPACITY[k]) for k in LIMITS}
+            return time.monotonic()
 
     def snapshot(self, start, verbose=False):
         with self.lock:
             now = time.monotonic()
             clock = self.node.get_clock().now().nanoseconds * 1e-9
             data = {k: [r for r in v if r[0] >= start] for k, v in self.data.items()}
-        issues = []
+            issues = [f"{self.topics[k]} 本轮缓存已覆盖，请缩短单次采样并重测"
+                      for k,v in self.data.items() if getattr(v, "evicted", -math.inf) >= start]
+            errors = {k: getattr(v, "error", "") for k,v in self.data.items()}
         for k, events in data.items():
             topic = self.topics[k]
             count = self.node.count_publishers(topic)
@@ -265,23 +339,26 @@ class Monitor:
             if count != 1:
                 hint = "检查 Agent、域或断线重连" if count == 0 else "排查重复节点或残留会话"
                 issues.append(f"{topic} 发布者={count}，要求 1，{hint}")
+            invalid = sum(e[2] is None for e in events)
+            if invalid:
+                issues.append(f"{topic} 无效数据 {invalid} 帧，{errors[k]}")
             if len(events) < 2:
                 issues.append(f"{topic} 仅收到 {len(events)} 帧，检查数据流")
                 continue
             if gap > LIMITS[k]:
                 issues.append(f"{topic} 接收中断 {gap:.3f}s，限值 {LIMITS[k]:.2f}s")
-            invalid = sum(e[2] is None for e in events)
-            if invalid:
-                issues.append(f"{topic} 无效数据 {invalid} 帧")
             if k == "scan":
                 scans = [e[2] for e in events if e[2] is not None]
                 bad = sum(not v[0] for v in scans)
+                nearest = min((v[1] for v in scans), default=math.inf)
+                if nearest <= NEAR_M + 1e-6:
+                    issues.append(f"/scan 近障 {nearest:.4f} m ≤ 0.200 m，本轮不采纳")
                 if bad:
                     issues.append(f"{topic} 雷达覆盖、格式或周期异常 {bad} 帧")
                 if verbose and scans:
                     print(f"  单圈周期中位数 {statistics.median(v[2] for v in scans):.3f} s，"
                           f"异常 {bad} 帧")
-            if k != "status":
+            if k != "status" and not invalid:
                 ts = [e[1] for e in events]
                 steps = [b-a for a, b in zip(ts, ts[1:])]
                 if min(steps) < 0:
@@ -323,7 +400,7 @@ def units(p):
 def measure(monitor, folder):
     folder.mkdir(parents=True, exist_ok=True)
     print("仅记录，按 x+ 前进、x- 后退、y+ 左移、y- 右移、w+ 左转、w- 右转。")
-    report(folder)
+    report(folder, progress=True)
     while True:
         key = input("标好车体中心和朝向，静止后输入方向，q 退出 > ").strip()
         if key == "q":
@@ -334,8 +411,9 @@ def measure(monitor, folder):
             _, active = monitor.snapshot(time.monotonic()-1)
             if active:
                 raise ValueError("起点尚未静止")
-            start = time.monotonic()
-            input("等待一秒后用原看板分步" + ACTIONS[key] + "，停稳一秒，按回车结束 > ")
+            start = monitor.begin()
+            target = "45～90°" if key[0]=="w" else f"约 {TARGET_MM} mm（0.20 m）"
+            input(f"等待一秒，用看板逐步{ACTIONS[key]}，目标{target}。停稳一秒，回车结束记录 > ")
             odom, active = monitor.snapshot(start)
             if not active:
                 raise ValueError("未观测到电机输出")
@@ -349,14 +427,14 @@ def measure(monitor, folder):
                 raise ValueError("需要三个数")
             ratio = record_trial(folder, key, observed, actual)
             print(f"本次等效损失 {(1-ratio)*100:+.1f}%")
-            report(folder)
+            report(folder, progress=True)
         except ValueError as e:
             print("未采纳，", e)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=("wheels", "check", "measure", "report", "compare"))
+    ap.add_argument("mode", choices=("wheels", "check", "measure", "report", "compare", "probe"))
     ap.add_argument("floor", nargs="?", help="本轮地面和配置标签，例如 tile01")
     ap.add_argument("target", nargs="?", help="compare 的第二个地面标签")
     args = ap.parse_args()
@@ -375,7 +453,7 @@ def main():
         except (ValueError, EOFError, KeyboardInterrupt) as e:
             print("未完成", e)
             return 1
-    if args.mode != "check" and not re.fullmatch(r"[\w-]{1,48}", args.floor or ""):
+    if args.mode not in ("check", "probe") and not re.fullmatch(r"[\w-]{1,48}", args.floor or ""):
         ap.error("请给出地面标签，只用字母、数字、汉字、下划线或连字符")
     folder = DATA / (args.floor or "default")
     if args.mode == "report":
@@ -390,7 +468,8 @@ def main():
         rclpy.init(args=[])
         initialized = True
         node = rclpy.create_node("rover_measure")
-        monitor = Monitor(node)
+        if args.mode != "probe":
+            monitor = Monitor(node)
     except ImportError as exc:
         if node is not None:
             node.destroy_node()
@@ -409,9 +488,14 @@ def main():
     worker = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
     worker.start()
     try:
+        if args.mode == "probe":
+            print("不订阅小车话题，观察 10 秒。若仍有 sequence 警告，先排查同域节点和 ROS 版本。",flush=True)
+            time.sleep(10)
+            print("发现的节点", sorted(node.get_node_names()))
+            return 0
         print("只读检查。请让车静止 10 秒，勿发运动指令。")
         time.sleep(1.5)
-        start = time.monotonic()
+        start = monitor.begin()
         time.sleep(10)
         points, active = monitor.snapshot(start, True)
         if active or any(math.dist(p[:2],points[0][:2]) > .003 or

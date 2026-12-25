@@ -29,7 +29,7 @@ def main():
             print('非 361 点，检查是否有其他雷达驱动',flush=True)
             return
         pts,gaps=summarize(msg.ranges)
-        near=[i-180 for i,r in pts if r*1000<args.mm]
+        near=[i-180 for i,r in pts if r*1000<=args.mm+.001]
         closest=min(pts,key=lambda item:item[1],default=None)
         print(f'有效格 {len(pts)} | 缺失扇区 {gaps} | 最近点 '+
               (f'{closest[1]:.3f}m @ {closest[0]-180}°' if closest else '无')+

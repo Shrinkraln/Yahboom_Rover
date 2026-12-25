@@ -2,6 +2,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 #define BINS 361
+
+// Include the boundary despite float conversion from quarter-millimetre readings.
+static inline bool x3_near(float metres, int stop_mm)
+{
+    return metres <= stop_mm * .001f + 1e-6f;
+}
+
 typedef struct {
     float ranges[BINS], period, minimum;
     int64_t at;

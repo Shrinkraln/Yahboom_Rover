@@ -55,7 +55,6 @@ void on_link(bool up)
 }
 void on_lidar(ParseEvent e,const Scan *s,float m)
 {
-    const float threshold=CONFIG_ROVER_STOP_MM/1000.f;
     int64_t now=esp_timer_get_time();
     taskENTER_CRITICAL(&lock);
     if (e==CORRUPT) demand.covered=false;
@@ -64,9 +63,9 @@ void on_lidar(ParseEvent e,const Scan *s,float m)
         have_scan=true;
         demand.scan_at=s->at;
         demand.covered=s->covered;
-        if (s->minimum<threshold) danger_until=now+350000;
+        if (x3_near(s->minimum,CONFIG_ROVER_STOP_MM)) danger_until=now+350000;
     }
-    if (m<threshold) danger_until=now+350000;
+    if (x3_near(m,CONFIG_ROVER_STOP_MM)) danger_until=now+350000;
     taskEXIT_CRITICAL(&lock);
 }
 bool read_scan(Scan *s)
