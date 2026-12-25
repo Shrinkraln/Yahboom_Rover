@@ -1,0 +1,164 @@
+--- a/main/bridge.c
++++ b/main/bridge.c
+@@ -3,6 +3,7 @@
+ #include "freertos/task.h"
+ #include "esp_timer.h"
+ #include "esp_log.h"
++#include "esp_wifi.h"
+ #include <math.h>
+ #include <string.h>
+ #include <rcl/rcl.h>
+@@ -62,9 +63,28 @@
+     imu.angular_velocity_covariance[0]=-1;
+     imu.linear_acceleration_covariance[0]=-1;
+ }
+-static void send_msg(rcl_publisher_t *p,const void *msg)
+-{
+-    if (rcl_publish(p,msg,NULL)!=RCL_RET_OK) rcl_reset_error();
++// Diagnostic counters are owned by the micro-ROS task alone.
++static unsigned pub_err[4];
++static int last_pub_rc;
++static void send_msg(rcl_publisher_t *p,const void *msg,unsigned slot)
++{
++    rcl_ret_t rc=rcl_publish(p,msg,NULL);
++    if (rc!=RCL_RET_OK) {
++        pub_err[slot]++;
++        last_pub_rc=(int)rc;
++        rcl_reset_error();
++    }
++}
++
++static void trace_probe(unsigned sid,int rc,int elapsed_ms,int misses)
++{
++    wifi_ap_record_t ap;
++    bool joined=esp_wifi_sta_get_ap_info(&ap)==ESP_OK;
++    ESP_LOGI("link_diag","sid=%u ping_rc=%d elapsed_ms=%d misses=%d/4 ap=%d rssi=%d ch=%d pub_err=%u,%u,%u,%u last_pub_rc=%d",
++        sid,rc,elapsed_ms,misses,joined,joined?(int)ap.rssi:0,joined?(int)ap.primary:0,
++        pub_err[0],pub_err[1],pub_err[2],pub_err[3],last_pub_rc);
++    memset(pub_err,0,sizeof(pub_err));
++    last_pub_rc=0;
+ }
+ static void telemetry(rcl_publisher_t pub[4],bool slow)
+ {
+@@ -78,7 +98,7 @@
+     odom.twist.twist.linear.x=s.velocity.x;
+     odom.twist.twist.linear.y=s.velocity.y;
+     odom.twist.twist.angular.z=s.velocity.w;
+-    send_msg(&pub[0],&odom);
++    send_msg(&pub[0],&odom,0);
+     // Diagnostic fields retained for the original scripts. No physical IMU.
+     imu.header.stamp=odom.header.stamp;
+     imu.orientation=odom.pose.pose.orientation;
+@@ -89,20 +109,27 @@
+     imu.angular_velocity.y=s.ticks[3]-last.ticks[3];
+     imu.angular_velocity.z=s.velocity.w;
+     last=s;
+-    send_msg(&pub[1],&imu);
++    send_msg(&pub[1],&imu,1);
+     if (!slow) return;
+     std_msgs__msg__UInt32 status={.data=s.reason|(s.active?256:0)|(N_MOTORS==4?512:0)};
+-    send_msg(&pub[3],&status);
++    send_msg(&pub[3],&status,3);
+     if(read_scan(&sweep) && esp_timer_get_time()-sweep.at<350000) {
+         laser.header.stamp=stamp(sweep.at-(int64_t)(sweep.period*1e6f));
+         laser.scan_time=sweep.period;
+-        send_msg(&pub[2],&laser);
++        send_msg(&pub[2],&laser,2);
+     }
+ }
+ #define TRY(call) do {if ((call)!=RCL_RET_OK) {ESP_LOGW("ROS","init failed line %d",__LINE__); goto done;}}while(0)
+ #define FIN(call) do {if ((call)!=RCL_RET_OK) rcl_reset_error();}while(0)
+ static void session(void)
+ {
++    static unsigned serial;
++    const unsigned sid=++serial;
++    int spin_rc=0,misses=0;
++    const char *why="setup";
++    int64_t started=0;
++    memset(pub_err,0,sizeof(pub_err));
++    last_pub_rc=0;
+     rcl_allocator_t alloc=rcl_get_default_allocator();
+     rcl_init_options_t opt=rcl_get_zero_initialized_init_options();
+     rclc_support_t support={0};
+@@ -118,8 +145,14 @@
+     options=true;
+     TRY(rcl_init_options_set_domain_id(&opt,CONFIG_ROVER_DOMAIN));
+     rmw_init_options_t *rmw=rcl_init_options_get_rmw_init_options(&opt);
+-    if (!rmw || rmw_uros_options_set_udp_address(CONFIG_MICRO_ROS_AGENT_IP,CONFIG_MICRO_ROS_AGENT_PORT,rmw)!=RMW_RET_OK ||
+-        rmw_uros_ping_agent_options(500,2,rmw)!=RMW_RET_OK) goto done;
++    if (!rmw || rmw_uros_options_set_udp_address(CONFIG_MICRO_ROS_AGENT_IP,CONFIG_MICRO_ROS_AGENT_PORT,rmw)!=RMW_RET_OK) {
++        why="address";
++        goto done;
++    }
++    if (rmw_uros_ping_agent_options(500,2,rmw)!=RMW_RET_OK) {
++        why="initial_probe";
++        goto done;
++    }
+     TRY(rclc_support_init_with_options(&support,0,NULL,&opt,&alloc));
+     context=true;
+     TRY(rclc_node_init_default(&node,"s3_esp32","",&support));
+@@ -150,13 +183,17 @@
+         offset_ns=rmw_uros_epoch_nanos()-esp_timer_get_time()*1000;
+     else ESP_LOGW("ROS","clock not synchronized, using uptime");
+     int64_t fast=0,slow=0,ping=esp_timer_get_time();
+-    int misses=0;
++    started=ping;
+     read_state(&last);
+     on_link(true);
+-    ESP_LOGI("ROS","/s3_esp32 online");
++    ESP_LOGI("ROS","/s3_esp32 online sid=%u",sid);
+     for (;;) {
+         rcl_ret_t rc=rclc_executor_spin_some(&exec,RCL_MS_TO_NS(4));
+-        if (rc!=RCL_RET_OK && rc!=RCL_RET_TIMEOUT) break;
++        if (rc!=RCL_RET_OK && rc!=RCL_RET_TIMEOUT) {
++            spin_rc=(int)rc;
++            why="executor";
++            break;
++        }
+         int64_t now=esp_timer_get_time();
+         if(now>=fast) {
+             telemetry(pub,now>=slow);
+@@ -165,13 +202,25 @@
+         }
+         if(now-ping>=1000000) {
+             ping=now;
+-            if(rmw_uros_ping_agent(100,1)==RMW_RET_OK) misses=0;
+-            else if(++misses>=4) break;
++            const int64_t before=esp_timer_get_time();
++            const rmw_ret_t probe=rmw_uros_ping_agent(100,1);
++            const int elapsed=(int)((esp_timer_get_time()-before)/1000);
++            misses=probe==RMW_RET_OK ? 0 : misses+1;
++            if(misses>=4) {
++                why="heartbeat";
++                on_link(false); // invalidate the previous command before doing any logging
++                trace_probe(sid,(int)probe,elapsed,misses);
++                goto report_exit;
++            }
++            trace_probe(sid,(int)probe,elapsed,misses);
+         }
+         vTaskDelay(1);
+     }
+ done:
+     on_link(false);
++report_exit:
++    ESP_LOGW("link_diag","sid=%u exit=%s spin_rc=%d misses=%d uptime_ms=%lld",
++        sid,why,spin_rc,misses,started?(long long)((esp_timer_get_time()-started)/1000):0LL);
+     rcl_reset_error();
+     if(context) rmw_uros_set_context_entity_destroy_session_timeout(rcl_context_get_rmw_context(&support.context),0);
+     if(executor) FIN(rclc_executor_fini(&exec));
+--- a/main/main.c
++++ b/main/main.c
+@@ -153,6 +153,13 @@
+         if(!up) disconnects++;
+         demand.received=0;
+         taskEXIT_CRITICAL(&lock);
++        if (!up) {
++            const wifi_event_sta_disconnected_t *dis=data;
++            ESP_LOGW("link_diag","STA_DISCONNECTED reason=%d rssi=%d",
++                dis?(int)dis->reason:-1,dis?(int)dis->rssi:0);
++        } else if (data) {
++            ESP_LOGI("link_diag","IP_EVENT_STA_GOT_IP");
++        }
+     }
+ }
+ 

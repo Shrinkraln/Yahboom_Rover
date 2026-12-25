@@ -1,0 +1,22 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#define BINS 361
+typedef struct {
+    float ranges[BINS], period, minimum;
+    int64_t at;
+    unsigned sector_mask;
+    bool covered;
+} Scan;
+
+typedef struct {
+    uint8_t buf[170];
+    int pos;
+    int64_t start;
+    unsigned good, bad, points;
+    bool corrupt;
+    float ranges[BINS];
+    float last_min;
+} Parser;
+typedef enum { PARTIAL, PACKET, REVOLUTION, CORRUPT } ParseEvent;
+ParseEvent x3_feed(Parser *p, uint8_t byte, int64_t now, Scan *out);

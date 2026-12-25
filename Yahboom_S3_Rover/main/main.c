@@ -1,0 +1,207 @@
+#include "rover.h"
+#include <math.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_task_wdt.h"
+#include "esp_wifi.h"
+#include "esp_netif.h"
+#include "nvs_flash.h"
+#include "uros_network_interfaces.h"
+
+static portMUX_TYPE lock=portMUX_INITIALIZER_UNLOCKED;
+static Input demand;
+static State latest={.reason=DISABLED};
+static Scan scan;
+static bool have_scan, agent, wifi;
+static unsigned disconnects;
+static int64_t danger_until;
+static const Geometry geom={
+    .four=N_MOTORS==4,
+    .k=(CONFIG_ROVER_TRACK_MM+(N_MOTORS==4?CONFIG_ROVER_LENGTH_MM:0))*0.0005f,
+    .metres_per_tick=CONFIG_ROVER_CIRCUM_MM10*0.0001f/CONFIG_ROVER_TICKS,
+    .deadband=CONFIG_ROVER_DUTY_MIN,.ceiling=CONFIG_ROVER_DUTY_CAP
+};
+_Static_assert(CONFIG_ROVER_DUTY_MIN<CONFIG_ROVER_DUTY_CAP,"check deadband and cap");
+_Static_assert(CONFIG_FREERTOS_HZ>=100,"100 Hz control requires >=100 Hz ticks");
+
+void on_command(Twist v,bool valid)
+{
+    taskENTER_CRITICAL(&lock);
+    if (wifi && agent) {
+        demand.cmd=v;
+        demand.valid=valid;
+        demand.received=esp_timer_get_time();
+    }
+    taskEXIT_CRITICAL(&lock);
+}
+void on_estop(void)
+{
+    taskENTER_CRITICAL(&lock);
+    demand.estop=true;
+    taskEXIT_CRITICAL(&lock);
+}
+void on_link(bool up)
+{
+    taskENTER_CRITICAL(&lock);
+    agent=up;
+    if(!up) disconnects++;
+    demand.received=0;
+    taskEXIT_CRITICAL(&lock);
+}
+void on_lidar(ParseEvent e,const Scan *s,float m)
+{
+    const float threshold=CONFIG_ROVER_STOP_MM/1000.f;
+    int64_t now=esp_timer_get_time();
+    taskENTER_CRITICAL(&lock);
+    if (e==CORRUPT) demand.covered=false;
+    if (e==REVOLUTION) {
+        scan=*s;
+        have_scan=true;
+        demand.scan_at=s->at;
+        demand.covered=s->covered;
+        if (s->minimum<threshold) danger_until=now+350000;
+    }
+    if (m<threshold) danger_until=now+350000;
+    taskEXIT_CRITICAL(&lock);
+}
+bool read_scan(Scan *s)
+{
+    taskENTER_CRITICAL(&lock);
+    bool ok=have_scan;
+    if (ok) *s=scan;
+    have_scan=false;
+    taskEXIT_CRITICAL(&lock);
+    return ok;
+}
+void read_state(State *s)
+{
+    taskENTER_CRITICAL(&lock);
+    *s=latest;
+    taskEXIT_CRITICAL(&lock);
+}
+static void motion_task(void *arg)
+{
+    Drive d={0};
+    TickType_t next=xTaskGetTickCount();
+    int64_t last=esp_timer_get_time();
+    unsigned prior_disconnects=0;
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    for (;;) {
+        vTaskDelayUntil(&next,pdMS_TO_TICKS(10));
+        taskENTER_CRITICAL(&lock);
+        Input in=demand;
+        int64_t now=esp_timer_get_time();
+        in.link=wifi && agent && prior_disconnects==disconnects;
+        prior_disconnects=disconnects;
+        in.near=now<danger_until;
+        taskEXIT_CRITICAL(&lock);
+#ifdef CONFIG_ROVER_ENABLE
+        in.enabled=true;
+#endif
+        int ticks[4]={0};
+        for(int i=0;i<N_MOTORS;i++) ticks[i]=enc_read_delta(i);
+        float dt=(now-last)*1e-6f;
+        last=now;
+        if (dt>0.05f) next=xTaskGetTickCount();
+        Reason r=control(&d,geom,in,now,dt,ticks);
+        bool active=false;
+        for(int i=0;i<N_MOTORS;i++) {
+            motor_set(i,d.pwm[i]);
+            active|=d.pwm[i]!=0;
+        }
+        taskENTER_CRITICAL(&lock);
+        latest=(State){.at=now,.pose=d.pose,.velocity=d.measured,.reason=r,.active=active};
+        memcpy(latest.pwm,d.pwm,sizeof latest.pwm);
+        memcpy(latest.ticks,d.counts,sizeof latest.ticks);
+        if (r!=READY && r!=NEED_ZERO && demand.received==in.received)
+            demand.received=0;
+        taskEXIT_CRITICAL(&lock);
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
+    }
+}
+// Sample the published snapshot from a lower-priority task. Never print in the servo loop.
+static void wheel_diag_task(void *arg)
+{
+    static const char *const names[]={"READY","DISABLED","NO_LINK","NO_SCAN","BLIND",
+        "OBSTACLE","TIMEOUT","INVALID","NEED_ZERO","RUN_LIMIT","ESTOP","FEEDBACK","OVERRUN"};
+    State prev={0};
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        State s;
+        read_state(&s);
+        if (!prev.at || s.reason!=prev.reason || s.active || prev.active ||
+            memcmp(prev.ticks,s.ticks,sizeof s.ticks)!=0) {
+            ESP_LOGI("wheel_diag","%s dt_ms=%lld pwm=%d,%d,%d,%d dH=%lld,%lld,%lld,%lld",
+                names[s.reason],(long long)((s.at-prev.at)/1000),
+                s.pwm[0],s.pwm[1],s.pwm[2],s.pwm[3],
+                (long long)(s.ticks[0]-prev.ticks[0]),(long long)(s.ticks[1]-prev.ticks[1]),
+                (long long)(s.ticks[2]-prev.ticks[2]),(long long)(s.ticks[3]-prev.ticks[3]));
+        }
+        prev=s;
+    }
+}
+static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data)
+{
+    bool up=base==IP_EVENT && id==IP_EVENT_STA_GOT_IP;
+    if (up || (base==WIFI_EVENT && id==WIFI_EVENT_STA_DISCONNECTED)) {
+        taskENTER_CRITICAL(&lock);
+        wifi=up;
+        if(!up) disconnects++;
+        demand.received=0;
+        taskEXIT_CRITICAL(&lock);
+        if (!up) {
+            const wifi_event_sta_disconnected_t *dis=data;
+            ESP_LOGW("link_diag","STA_DISCONNECTED reason=%d rssi=%d",
+                dis?(int)dis->reason:-1,dis?(int)dis->rssi:0);
+        } else if (data) {
+            ESP_LOGI("link_diag","IP_EVENT_STA_GOT_IP");
+        }
+    }
+}
+
+void app_main(void)
+{
+    board_init();
+    if(xTaskCreatePinnedToCore(motion_task,"drive",4096,NULL,12,NULL,1)!=pdPASS ||
+       xTaskCreate(lidar_task,"x3",5120,NULL,8,NULL)!=pdPASS) abort();
+    ESP_LOGI("rover","motors=%d, wheel PWM %s, domain=%d",N_MOTORS,
+#ifdef CONFIG_ROVER_ENABLE
+             "enabled after checks",
+#else
+             "disabled",
+#endif
+             CONFIG_ROVER_DOMAIN);
+    ESP_LOGI("rover","offset=%d cap=%d stop_mm=%d ticks_rev=%d order=M1,M2,M3,M4",
+             geom.deadband,geom.ceiling,CONFIG_ROVER_STOP_MM,CONFIG_ROVER_TICKS);
+    if(xTaskCreate(wheel_diag_task,"wheel_diag",4096,NULL,2,NULL)!=pdPASS) abort();
+    if (!strlen(CONFIG_ESP_WIFI_SSID)) {
+        ESP_LOGW("rover","SSID empty: sensor diagnostics only");
+        for (;;) {
+            State s;
+            read_state(&s);
+            ESP_LOGI("stand","counts=%lld,%lld,%lld,%lld",(long long)s.ticks[0],
+                (long long)s.ticks[1],(long long)s.ticks[2],(long long)s.ticks[3]);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+    ESP_ERROR_CHECK(uros_network_interface_initialize());
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,wifi_event,NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT,IP_EVENT_STA_GOT_IP,wifi_event,NULL));
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap)==ESP_OK) wifi_event(NULL,IP_EVENT,IP_EVENT_STA_GOT_IP,NULL);
+    if(xTaskCreate(micro_ros_task,"uros",16384,NULL,5,NULL)!=pdPASS) abort();
+    for(;;) {
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        State s;
+        read_state(&s);
+        ESP_LOGI("rover","state=%d active=%d counts=%lld,%lld,%lld,%lld heap=%lu",s.reason,s.active,
+            (long long)s.ticks[0],(long long)s.ticks[1],(long long)s.ticks[2],(long long)s.ticks[3],
+            (unsigned long)esp_get_free_heap_size());
+        if (esp_wifi_sta_get_ap_info(&ap)!=ESP_OK) esp_wifi_connect();
+    }
+}

@@ -1,0 +1,133 @@
+2026-12-25T11:29:15.339+08:00 +0.000 [START] ttyUSB0 115200 8N1 seconds=90 udp=9999 icmp=False
+2026-12-25T11:29:15.340+08:00 +0.001 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-29.)
+2026-12-25T11:29:16.340+08:00 +1.001 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-26.)
+2026-12-25T11:29:16.812+08:00 +1.473 [UART] I (1383393) X3: ok=165302 bad=0 min=0.446m sectors_ok=1 missing=0x000 period_ms=136.8 age_ms=60
+2026-12-25T11:29:17.340+08:00 +2.001 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-29.)
+2026-12-25T11:29:17.959+08:00 +2.620 [UART] I (1384544) rover: state=6 active=0 counts=198,27,391,-35 heap=163720
+2026-12-25T11:29:18.340+08:00 +3.001 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-27.)
+2026-12-25T11:29:19.340+08:00 +4.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.)
+2026-12-25T11:29:19.840+08:00 +4.501 [UART] I (1386421) X3: ok=165653 bad=0 min=0.447m sectors_ok=1 missing=0x000 period_ms=115.9 age_ms=59
+2026-12-25T11:29:20.341+08:00 +5.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-27.)
+2026-12-25T11:29:20.869+08:00 +5.530 [UART] I (1387455) wheel_diag: NO_LINK dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:20.959+08:00 +5.621 [UART] I (1387545) rover: state=2 active=0 counts=198,27,391,-35 heap=148280
+2026-12-25T11:29:21.341+08:00 +6.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-28.)
+2026-12-25T11:29:22.341+08:00 +7.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-27.)
+2026-12-25T11:29:22.577+08:00 +7.238 [UART] I (1389166) ROS: /s3_esp32 online
+2026-12-25T11:29:22.619+08:00 +7.280 [UART] I (1389205) wheel_diag: TIMEOUT dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:22.867+08:00 +7.528 [UART] I (1389449) X3: ok=166005 bad=0 min=0.433m sectors_ok=1 missing=0x000 period_ms=137.2 age_ms=29
+2026-12-25T11:29:23.341+08:00 +8.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-27.)
+2026-12-25T11:29:23.959+08:00 +8.620 [UART] I (1390545) rover: state=6 active=0 counts=198,27,391,-35 heap=174924
+2026-12-25T11:29:24.341+08:00 +9.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-28.)
+2026-12-25T11:29:25.341+08:00 +10.002 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-29.)
+2026-12-25T11:29:25.878+08:00 +10.539 [UART] I (1392461) X3: ok=166352 bad=0 min=0.448m sectors_ok=1 missing=0x000 period_ms=107.3 age_ms=0
+2026-12-25T11:29:26.341+08:00 +11.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-38.)
+2026-12-25T11:29:26.963+08:00 +11.624 [UART] I (1393548) rover: state=6 active=0 counts=198,27,391,-35 heap=169904
+2026-12-25T11:29:27.341+08:00 +12.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-26.)
+2026-12-25T11:29:28.341+08:00 +13.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.)
+2026-12-25T11:29:28.894+08:00 +13.555 [UART] I (1395478) X3: ok=166703 bad=0 min=0.450m sectors_ok=1 missing=0x000 period_ms=116.1 age_ms=89
+2026-12-25T11:29:29.342+08:00 +14.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-26.)
+2026-12-25T11:29:29.963+08:00 +14.624 [UART] I (1396550) rover: state=6 active=0 counts=198,27,391,-35 heap=162336
+2026-12-25T11:29:30.342+08:00 +15.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.)
+2026-12-25T11:29:30.770+08:00 +15.431 [UART] I (1397358) wheel_diag: NO_LINK dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:31.342+08:00 +16.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-26.)
+2026-12-25T11:29:31.918+08:00 +16.579 [UART] I (1398502) X3: ok=167060 bad=0 min=0.444m sectors_ok=1 missing=0x000 period_ms=115.7 age_ms=53
+2026-12-25T11:29:32.342+08:00 +17.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-27.)
+2026-12-25T11:29:32.850+08:00 +17.511 [UART] I (1399440) ROS: /s3_esp32 online
+2026-12-25T11:29:32.870+08:00 +17.532 [UART] I (1399458) wheel_diag: TIMEOUT dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:32.968+08:00 +17.629 [UART] I (1399555) rover: state=6 active=0 counts=198,27,391,-35 heap=172972
+2026-12-25T11:29:33.342+08:00 +18.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-28.)
+2026-12-25T11:29:34.342+08:00 +19.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-29.)
+2026-12-25T11:29:34.918+08:00 +19.580 [UART] I (1401503) X3: ok=167407 bad=0 min=0.448m sectors_ok=1 missing=0x000 period_ms=137.5 age_ms=0
+2026-12-25T11:29:35.342+08:00 +20.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-28.)
+2026-12-25T11:29:35.967+08:00 +20.628 [UART] I (1402555) rover: state=6 active=0 counts=198,27,391,-35 heap=174936
+2026-12-25T11:29:36.343+08:00 +21.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=64.,level=-46.)
+2026-12-25T11:29:37.022+08:00 +21.683 [UART] I (1403611) wheel_diag: NO_LINK dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:37.343+08:00 +22.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=62.,level=-48.)
+2026-12-25T11:29:37.937+08:00 +22.599 [UART] I (1404522) X3: ok=167758 bad=0 min=0.473m sectors_ok=1 missing=0x000 period_ms=137.2 age_ms=89
+2026-12-25T11:29:38.343+08:00 +23.005 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=57.,level=-53.)
+2026-12-25T11:29:38.969+08:00 +23.630 [UART] I (1405556) rover: state=2 active=0 counts=198,27,391,-35 heap=171504
+2026-12-25T11:29:39.343+08:00 +24.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=57.,level=-53.)
+2026-12-25T11:29:39.747+08:00 +24.409 [UART] I (1406339) ROS: /s3_esp32 online
+2026-12-25T11:29:39.771+08:00 +24.433 [UART] I (1406361) wheel_diag: TIMEOUT dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:40.343+08:00 +25.004 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=58.,level=-52.)
+2026-12-25T11:29:40.953+08:00 +25.615 [UART] I (1407539) X3: ok=168108 bad=0 min=0.399m sectors_ok=1 missing=0x000 period_ms=107.3 age_ms=59
+2026-12-25T11:29:41.343+08:00 +26.005 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=53.,level=-57.)
+2026-12-25T11:29:41.971+08:00 +26.633 [UART] I (1408558) rover: state=6 active=0 counts=198,27,391,-35 heap=159968
+2026-12-25T11:29:42.344+08:00 +27.005 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=60.,level=-50.)
+2026-12-25T11:29:43.344+08:00 +28.005 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=58.,level=-52.)
+2026-12-25T11:29:43.971+08:00 +28.632 [UART] I (1410556) X3: ok=168459 bad=0 min=0.462m sectors_ok=1 missing=0x000 period_ms=148.9 age_ms=0
+2026-12-25T11:29:44.344+08:00 +29.005 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:29:44.973+08:00 +29.634 [UART] I (1411562) rover: state=6 active=0 counts=198,27,391,-35 heap=147612
+2026-12-25T11:29:45.344+08:00 +30.006 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=53.,level=-57.)
+2026-12-25T11:29:46.344+08:00 +31.006 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=53.,level=-57.)
+2026-12-25T11:29:46.923+08:00 +31.584 [UART] I (1413512) wheel_diag: NO_LINK dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:46.987+08:00 +31.649 [UART] I (1413573) X3: ok=168804 bad=0 min=0.407m sectors_ok=1 missing=0x000 period_ms=127.0 age_ms=102
+2026-12-25T11:29:47.345+08:00 +32.006 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=60.,level=-50.)
+2026-12-25T11:29:47.980+08:00 +32.641 [UART] I (1414569) rover: state=2 active=0 counts=198,27,391,-35 heap=175572
+2026-12-25T11:29:48.345+08:00 +33.006 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=54.,level=-56.)
+2026-12-25T11:29:48.487+08:00 +33.149 [UART] I (1415080) ROS: /s3_esp32 online
+2026-12-25T11:29:48.521+08:00 +33.182 [UART] I (1415112) wheel_diag: TIMEOUT dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:49.345+08:00 +34.006 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:29:50.009+08:00 +34.670 [UART] I (1416595) X3: ok=169160 bad=0 min=0.464m sectors_ok=1 missing=0x000 period_ms=117.3 age_ms=79
+2026-12-25T11:29:50.345+08:00 +35.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:29:50.981+08:00 +35.642 [UART] I (1417570) rover: state=6 active=0 counts=198,27,391,-35 heap=153140
+2026-12-25T11:29:51.345+08:00 +36.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:29:52.345+08:00 +37.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:29:53.014+08:00 +37.675 [UART] I (1419600) X3: ok=169517 bad=0 min=0.465m sectors_ok=1 missing=0x000 period_ms=107.5 age_ms=30
+2026-12-25T11:29:53.345+08:00 +38.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=64.,level=-46.)
+2026-12-25T11:29:53.981+08:00 +38.642 [UART] I (1420571) rover: state=6 active=0 counts=198,27,391,-35 heap=156840
+2026-12-25T11:29:54.345+08:00 +39.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=62.,level=-48.)
+2026-12-25T11:29:55.346+08:00 +40.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=58.,level=-52.)
+2026-12-25T11:29:55.671+08:00 +40.333 [UART] I (1422262) wheel_diag: NO_LINK dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:56.035+08:00 +40.697 [UART] I (1422623) X3: ok=169873 bad=0 min=0.441m sectors_ok=1 missing=0x000 period_ms=105.4 age_ms=0
+2026-12-25T11:29:56.346+08:00 +41.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=58.,level=-52.)
+2026-12-25T11:29:56.980+08:00 +41.641 [UART] I (1423571) rover: state=2 active=0 counts=198,27,391,-35 heap=175832
+2026-12-25T11:29:57.280+08:00 +41.941 [UART] I (1423873) ROS: /s3_esp32 online
+2026-12-25T11:29:57.321+08:00 +41.982 [UART] I (1423912) wheel_diag: TIMEOUT dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:29:57.346+08:00 +42.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=58.,level=-52.)
+2026-12-25T11:29:58.346+08:00 +43.007 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:29:59.043+08:00 +43.704 [UART] I (1425630) X3: ok=170222 bad=0 min=0.465m sectors_ok=1 missing=0x000 period_ms=117.2 age_ms=79
+2026-12-25T11:29:59.346+08:00 +44.008 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:29:59.979+08:00 +44.641 [UART] I (1426571) rover: state=6 active=0 counts=198,27,391,-35 heap=157424
+2026-12-25T11:30:00.347+08:00 +45.008 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=65.,level=-45.)
+2026-12-25T11:30:01.347+08:00 +46.008 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=57.,level=-53.)
+2026-12-25T11:30:02.064+08:00 +46.725 [UART] I (1428652) X3: ok=170583 bad=0 min=0.465m sectors_ok=1 missing=0x000 period_ms=134.2 age_ms=31
+2026-12-25T11:30:02.347+08:00 +47.008 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=62.,level=-48.)
+2026-12-25T11:30:02.982+08:00 +47.643 [UART] I (1429573) rover: state=6 active=0 counts=198,27,391,-35 heap=154464
+2026-12-25T11:30:03.348+08:00 +48.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=63.,level=-47.)
+2026-12-25T11:30:04.347+08:00 +49.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:30:04.471+08:00 +49.132 [UART] I (1431063) wheel_diag: NO_LINK dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:30:05.067+08:00 +49.728 [UART] I (1431656) X3: ok=170934 bad=0 min=0.423m sectors_ok=1 missing=0x000 period_ms=105.3 age_ms=0
+2026-12-25T11:30:05.348+08:00 +50.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=63.,level=-47.)
+2026-12-25T11:30:05.981+08:00 +50.643 [UART] I (1432574) rover: state=2 active=0 counts=198,27,391,-35 heap=175416
+2026-12-25T11:30:06.348+08:00 +51.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=54.,level=-56.)
+2026-12-25T11:30:06.379+08:00 +51.040 [UART] I (1432974) ROS: /s3_esp32 online
+2026-12-25T11:30:06.423+08:00 +51.084 [UART] I (1433014) wheel_diag: TIMEOUT dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:30:07.348+08:00 +52.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=62.,level=-48.)
+2026-12-25T11:30:08.068+08:00 +52.729 [UART] I (1434657) X3: ok=171286 bad=0 min=0.402m sectors_ok=1 missing=0x000 period_ms=139.3 age_ms=51
+2026-12-25T11:30:08.348+08:00 +53.009 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:30:08.983+08:00 +53.645 [UART] I (1435576) rover: state=6 active=0 counts=198,27,391,-35 heap=174932
+2026-12-25T11:30:09.348+08:00 +54.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=62.,level=-48.)
+2026-12-25T11:30:10.348+08:00 +55.010 [NET] local_udp9999=udp(inode=74432,rxq=1088,drops=0) pc_wifi=wlp8s0(link=59.,level=-51.)
+2026-12-25T11:30:10.574+08:00 +55.235 [UART] I (1437166) wheel_diag: NO_LINK dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:30:11.078+08:00 +55.739 [UART] I (1437668) X3: ok=171638 bad=0 min=0.397m sectors_ok=1 missing=0x000 period_ms=128.8 age_ms=18
+2026-12-25T11:30:11.348+08:00 +56.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:30:11.984+08:00 +56.645 [UART] I (1438577) rover: state=2 active=0 counts=198,27,391,-35 heap=176224
+2026-12-25T11:30:12.349+08:00 +57.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=60.,level=-50.)
+2026-12-25T11:30:13.292+08:00 +57.953 [UART] I (1439888) ROS: /s3_esp32 online
+2026-12-25T11:30:13.323+08:00 +57.984 [UART] I (1439916) wheel_diag: TIMEOUT dt_ms=49 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:30:13.349+08:00 +58.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=55.,level=-55.)
+2026-12-25T11:30:14.089+08:00 +58.750 [UART] I (1440678) X3: ok=171989 bad=0 min=0.399m sectors_ok=1 missing=0x000 period_ms=105.1 age_ms=113
+2026-12-25T11:30:14.349+08:00 +59.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=60.,level=-50.)
+2026-12-25T11:30:14.984+08:00 +59.646 [UART] I (1441578) rover: state=6 active=0 counts=198,27,391,-35 heap=161692
+2026-12-25T11:30:15.349+08:00 +60.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=54.,level=-56.)
+2026-12-25T11:30:16.349+08:00 +61.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=61.,level=-49.)
+2026-12-25T11:30:17.094+08:00 +61.755 [UART] I (1443685) X3: ok=172333 bad=0 min=0.445m sectors_ok=1 missing=0x000 period_ms=139.0 age_ms=52
+2026-12-25T11:30:17.349+08:00 +62.010 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=57.,level=-53.)
+2026-12-25T11:30:17.986+08:00 +62.647 [UART] I (1444578) rover: state=6 active=0 counts=198,27,391,-35 heap=164756
+2026-12-25T11:30:18.052+08:00 +62.714 [END] 用户提前结束
+2026-12-25T11:30:18.052+08:00 +62.714 [SUMMARY] online=7 state_NO_LINK=7 state_TIMEOUT=8 uart_lines=63 x3_lines=21
+2026-12-25T11:30:18.052+08:00 +62.714 [SUMMARY] online_to_NO_LINK_ms=[8192, 4171, 7173, 7182, 7190, 4192]
+2026-12-25T11:30:18.052+08:00 +62.714 [SUMMARY] NO_LINK_to_online_ms=[1711, 2082, 2728, 1568, 1611, 1911, 2722]
+2026-12-25T11:30:18.052+08:00 +62.714 [SUMMARY] 完整在线区间 6 次，均值 6.350 s，约 4 s 的区间 2 次。
+2026-12-25T11:30:18.052+08:00 +62.714 [SUMMARY] 时间差按 MCU 日志毫秒计算。WiFi 提示行数不等于断线次数，UDP 绑定不证明 Agent 正常响应。

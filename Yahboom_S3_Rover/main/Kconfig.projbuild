@@ -1,0 +1,50 @@
+menu "Yahboom rover"
+    choice ROVER_BOARD
+        prompt "Wiring"
+        default ROVER_LAB2
+        config ROVER_LAB2
+            bool "lab2 - 4 independent motors / X mecanum"
+        config ROVER_V2
+            bool "WiFi demo - 2 motors / differential only"
+    endchoice
+    config ROVER_ENABLE
+        bool "Allow wheel PWM after checks and zero Twist"
+        default n
+    config ROVER_TRACK_MM
+        int "Left-right wheel separation (mm)"
+        range 60 800
+        default 310
+    config ROVER_LENGTH_MM
+        int "Front-rear axle separation (mm)"
+        range 60 800
+        default 200
+    config ROVER_CIRCUM_MM10
+        int "Wheel circumference (tenths of mm)"
+        range 200 8000
+        default 2042
+    config ROVER_TICKS
+        int "PCNT quadrature counts/rev"
+        range 10 50000
+        default 1040
+    config ROVER_STOP_MM
+        int "All-around minimum distance from lidar (mm)"
+        range 150 2000
+        default 350
+    config ROVER_DUTY_MIN
+        int "PWM feedforward deadband /1023 (calibrate on stand)"
+        range 0 849
+        default 512 if ROVER_LAB2
+        default 0
+        help
+            RacingTask offsets nonzero commands by 200/400. This is the
+            feed-forward offset, not a minimum applied duty. Keep below cap.
+            Measure on a stand before running on the ground.
+    config ROVER_DUTY_CAP
+        int "PWM cap /1023"
+        range 100 850
+        default 650
+    config ROVER_DOMAIN
+        int "ROS_DOMAIN_ID"
+        range 0 101
+        default 20
+endmenu

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>具身任务审计看板</title>
+<style>
+/* 审计看板 —— 三条前端禁令（T10）写进实现：① 不本地外推位姿 ② 不动画补帧
+   ③ 超时即冻结（变灰＋横幅，保留最后画面）。看门狗＝独立定时器（写法B）：
+   数据全死定时器照样醒。所有动态文本用 textContent 渲染（LLM 输出不可信）。
+   布局：相机窗口固定右上；地图与雷达同一窗口（只地图/只雷达/叠加三档切换）。 */
+:root{
+  color-scheme: dark;
+  --bg:#0E1420; --panel:#171F2E; --panel2:#121927; --line:#26324A; --line2:#1D2940;
+  --text:#DCE4F2; --muted:#8494B0; --faint:#5A6A85;
+  --stem:#E8A33D; --mid:#3FC1C9; --brain:#9B7BF5;
+  --fail:#E5484D; --ok:#4CC38A; --warn:#F0B429;
+  --sans:'Noto Sans SC','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
+  --mono:ui-monospace,'JetBrains Mono','Cascadia Mono','Courier New',monospace;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    color-scheme: light;
+    --bg:#EDF0F6; --panel:#FFFFFF; --panel2:#F4F6FA; --line:#D5DCE9; --line2:#E3E8F1;
+    --text:#1B2436; --muted:#5A6B8C; --faint:#8A95AC;
+    --stem:#B26E14; --mid:#0F7E88; --brain:#6C4FD8;
+    --fail:#C9373C; --ok:#1E7D58; --warn:#A87E00;
+  }
+}
+:root[data-theme="light"]{
+  color-scheme: light;
+  --bg:#EDF0F6; --panel:#FFFFFF; --panel2:#F4F6FA; --line:#D5DCE9; --line2:#E3E8F1;
+  --text:#1B2436; --muted:#5A6B8C; --faint:#8A95AC;
+  --stem:#B26E14; --mid:#0F7E88; --brain:#6C4FD8;
+  --fail:#C9373C; --ok:#1E7D58; --warn:#A87E00;
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#0E1420; --panel:#171F2E; --panel2:#121927; --line:#26324A; --line2:#1D2940;
+  --text:#DCE4F2; --muted:#8494B0; --faint:#5A6A85;
+  --stem:#E8A33D; --mid:#3FC1C9; --brain:#9B7BF5;
+  --fail:#E5484D; --ok:#4CC38A; --warn:#F0B429;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{
+  background:var(--bg); color:var(--text); font-family:var(--sans); font-size:13px; line-height:1.55;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+  display:flex; flex-direction:column;
+  overflow:hidden;   /* 整页不滚动：上方窗口尺寸锁死，滚动都在面板内部 */
+}
+/* ---------- 顶栏 ---------- */
+header{display:flex; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); flex-wrap:wrap; flex:0 0 auto}
+header h1{font-size:16px; font-weight:700; letter-spacing:1px; white-space:nowrap}
+header h1 small{color:var(--muted); font-weight:400; margin-left:8px; font-size:12px}
+.chip{font-family:var(--mono); font-size:11px; border:1px solid var(--line); color:var(--muted); border-radius:99px; padding:1px 9px; white-space:nowrap}
+.chip.grp{color:var(--brain); border-color:var(--brain)}
+.chip.sim{color:#0E1420; background:var(--warn); border-color:var(--warn); font-weight:600}
+.chip#conn{border-color:var(--ok); color:var(--ok)}
+.chip#conn.bad{border-color:var(--fail); color:var(--fail)}
+#clock{font-family:var(--mono); color:var(--faint); font-size:11px; margin-left:auto}
+#estop{margin-left:4px; font-family:var(--sans); font-size:12px; font-weight:700; letter-spacing:2px; cursor:pointer;
+  border:2px solid var(--fail); background:#3A1418; color:#FF9DA1; border-radius:6px; padding:4px 14px}
+#estop.armed{background:var(--fail); color:#fff}
+#banner{display:none; align-items:center; gap:10px; background:rgba(229,72,77,.12); border:1px solid var(--fail);
+  color:var(--fail); font-family:var(--mono); font-size:12px; letter-spacing:1px; border-radius:6px; padding:6px 12px;
+  position:fixed; top:calc(env(safe-area-inset-top, 0px) + 56px); left:max(16px, env(safe-area-inset-left, 0px));
+  right:max(16px, env(safe-area-inset-right, 0px)); z-index:20; box-shadow:0 4px 18px rgba(0,0,0,.35)}
+#banner.show{display:flex}
+#noBridgeHint{display:none; border:1px solid var(--warn);background:rgba(240,180,41,.08);border-radius:8px;padding:10px 14px;font-family:var(--mono);font-size:12px;line-height:1.9;color:var(--muted);
+  position:fixed; top:calc(env(safe-area-inset-top, 0px) + 56px); left:max(16px, env(safe-area-inset-left, 0px));
+  right:max(16px, env(safe-area-inset-right, 0px)); z-index:21; box-shadow:0 4px 18px rgba(0,0,0,.35)}
+#noBridgeHint.show{display:block}
+#noBridgeHint b{color:var(--warn)}
+/* ---------- 主体布局 ---------- */
+.wrap{flex:1; min-height:0; display:grid; grid-template-columns:330px minmax(0,1fr) 350px;
+  grid-template-rows:minmax(0,1fr) auto auto auto; gap:10px; padding:10px 0; overflow:hidden}
+/* 行结构：第1行＝上方窗口（固定占比，内容溢出走面板内滚动）；2/3/4 行＝心跳灯/健康度/证据链（内容定高） */
+.col{display:flex; flex-direction:column; gap:10px; min-height:0; overflow-y:auto}
+.col::-webkit-scrollbar{width:8px}
+.col::-webkit-scrollbar-thumb{background:var(--line); border-radius:4px}
+.panel{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; min-height:0; position:relative; flex:0 0 auto}
+.panel.grow{flex:1 1 auto}
+.panel h2{font-size:11px; font-weight:600; color:var(--muted); letter-spacing:2px; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex:0 0 auto}
+.panel h2 .tag{font-family:var(--mono); font-size:10px; color:var(--faint); margin-left:auto; letter-spacing:0}
+/* 断流冻结（签名交互）：变灰＋横幅，不清除最后画面，新数据自动恢复 */
+.panel.offline{filter:grayscale(.95) brightness(.62)}
+.panel.offline::after{content:'OFFLINE · 数据流中断 · 画面已冻结';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:13px;letter-spacing:3px;color:#FFB4B4;background:rgba(14,20,32,.5);border:2px dashed var(--fail);
+  border-radius:10px;transform:rotate(-3deg);pointer-events:none;z-index:5}
+/* ---------- 指令入口 ---------- */
+#instr{width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:6px; color:var(--text);
+  padding:8px 10px; font-size:13px; font-family:var(--sans); resize:vertical; min-height:54px}
+#instr:focus{outline:2px solid var(--brain); outline-offset:1px}
+.chips{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.chips button{font-family:var(--sans); font-size:11px; padding:3px 9px; color:var(--muted); cursor:pointer;
+  background:var(--panel2); border:1px solid var(--line); border-radius:99px}
+.chips button:hover{border-color:var(--mid); color:var(--mid)}
+#send{margin-top:8px; width:100%; font-family:var(--sans); font-size:13px; font-weight:600; cursor:pointer;
+  background:#173328; border:1px solid #2E6B4F; color:#9FE8C4; border-radius:6px; padding:7px}
+#send:hover{filter:brightness(1.15)}
+#send:disabled{opacity:.45; cursor:not-allowed}
+.hint{font-family:var(--mono); font-size:10px; color:var(--faint); margin-top:6px}
+/* ---------- 卡片流 ---------- */
+#cards{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; min-height:80px}
+.card{background:var(--panel2); border-left:4px solid var(--line); border-radius:0 6px 6px 0; padding:7px 10px; flex:0 0 auto}
+.card .hd{display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:10px; color:var(--faint)}
+.card .st{margin-left:auto; font-size:10px; padding:0 7px; border-radius:8px}
+.st.ok{background:#12291F; color:var(--ok)} .st.fail{background:#331418; color:var(--fail)}
+.st.warn{background:#332A10; color:var(--warn)} .st.info{background:#152238; color:var(--muted)}
+.card .bd{margin-top:4px; font-size:12px; word-break:break-all; white-space:pre-wrap}
+.card .bd code{font-family:var(--mono); font-size:11px; color:#9FB6DC}
+.card.plan{border-left-color:var(--brain)} .card.exec{border-left-color:var(--mid)}
+.card.audit.ok{border-left-color:var(--ok)} .card.audit.no{border-left-color:var(--fail); background:rgba(229,72,77,.07)}
+.card.report{border-left-color:var(--warn)} .card.instr{border-left-color:var(--stem)}
+.card.audit.no .bd{color:#FFC4C6}
+/* ---------- 地图与雷达（同一窗口，三档切换） ---------- */
+.modebtns{display:flex; gap:4px; margin-left:auto}
+.modebtns button{font-family:var(--sans); font-size:10.5px; padding:2px 10px; cursor:pointer; color:var(--muted);
+  background:var(--panel2); border:1px solid var(--line); border-radius:99px}
+.modebtns button.on{border-color:var(--mid); color:var(--mid); font-weight:600}
+#mapPanel{flex:1; min-height:0}
+#mapBox{flex:1; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden}
+#map{background:#0A101B; border-radius:6px; border:1px solid var(--line); display:block; width:100px; height:100px}  /* 正方形：边长由 fitCanvas 按容器可用尺寸设定 */
+.maplegend{display:flex; gap:14px; font-family:var(--mono); font-size:10px; color:var(--faint); margin-top:5px; flex-wrap:wrap; flex:0 0 auto}
+/* ---------- 相机（固定窗口） ---------- */
+#camPanel{flex:0 0 auto}
+.camBox{height:200px; width:100%; background:#0A101B; border-radius:6px; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; overflow:hidden}
+#cam{width:100%; height:100%; object-fit:contain}
+.placeholder{color:var(--faint); font-family:var(--mono); font-size:11px; text-align:center; padding:14px 0}
+/* ---------- 心跳灯 ---------- */
+.hbrow{grid-column:1/4; display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--panel);
+  border:1px solid var(--line); border-radius:10px; padding:7px 12px; font-family:var(--mono); font-size:11px; color:var(--muted); flex:0 0 auto}
+.hb{display:flex; align-items:center; gap:5px}
+.hb .dot{width:8px; height:8px; border-radius:50%; background:var(--faint)}
+.hb.g .dot{background:var(--ok)} .hb.r .dot{background:var(--fail)} .hb.y .dot{background:var(--warn)}
+.hbrow .sep{width:1px; height:14px; background:var(--line)}
+/* ---------- 健康度与拦截 ---------- */
+.hgrid{grid-column:1/4; display:grid; grid-template-columns:repeat(4,1fr); gap:10px; flex:0 0 auto}
+.hcard{background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:8px; padding:8px 12px}
+.hcard .name{font-size:12px; font-weight:600}
+.hcard .m{font-family:var(--mono); font-size:11px; color:var(--muted); margin-top:4px; line-height:1.7; word-break:break-all}
+.hcard .m em{font-style:normal; color:var(--text)}
+.hcard.brain{border-left-color:var(--brain)} .hcard.mid{border-left-color:var(--mid)} .hcard.stem{border-left-color:var(--stem)} .hcard.safe{border-left-color:var(--fail)}
+#gateLog{max-height:96px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; font-family:var(--mono); font-size:10.5px; color:var(--fail)}
+#gateLog div{word-break:break-all}
+#gateLog .t{color:var(--faint)}
+#gateLog:empty::after{content:'（尚无拦截记录）';color:var(--faint)}
+/* ---------- 三件套对照 ---------- */
+#vlmBox{flex:1; min-height:60px; overflow-y:auto}
+#vlm{width:100%; border-collapse:collapse; font-size:11px; margin-top:4px}
+#vlm th{font-size:9px; color:var(--faint); letter-spacing:1px; text-align:left; padding:2px 6px; border-bottom:1px solid var(--line); font-weight:400; position:sticky; top:0; background:var(--panel)}
+#vlm td{padding:3px 6px; border-bottom:1px dashed var(--line2); font-family:var(--mono); font-size:10px; word-break:break-all; vertical-align:top}
+#vlm .ok{color:var(--ok)} #vlm .bad{color:var(--fail)}
+#vlmEmpty{color:var(--faint); font-family:var(--mono); font-size:10.5px; padding:6px 2px}
+/* ---------- 证据链 ---------- */
+#tlPanel{grid-column:1/4; display:flex; flex-direction:column; flex:0 0 auto}
+#tl{flex:0 0 auto; overflow-y:auto; height:160px; display:flex; flex-direction:column; gap:0; padding-right:4px; font-family:var(--mono); overscroll-behavior:contain}
+#tl::-webkit-scrollbar{width:8px}
+#tl::-webkit-scrollbar-thumb{background:var(--line); border-radius:4px}
+#tl::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+.ev{display:grid; grid-template-columns:88px 86px 1fr; gap:8px; align-items:baseline; padding:2px 8px; border-left:4px solid var(--line); margin:2px 0; background:var(--panel2); border-radius:0 5px 5px 0; flex:0 0 auto}
+.ev .t{font-size:10px; color:var(--faint)}
+.ev .ty{font-size:10px; letter-spacing:1px; color:var(--muted)}
+.ev .m{font-size:11px; word-break:break-all}
+.ev.i{border-left-color:var(--stem)} .ev.plan{border-left-color:var(--brain)} .ev.audit{border-left-color:var(--warn)}
+.ev.exec{border-left-color:var(--mid)} .ev.report{border-left-color:var(--warn)} .ev.off{border-left-color:var(--fail)} .ev.err{border-left-color:var(--fail)}
+footer{display:flex; flex-wrap:wrap; gap:6px 20px; padding:8px 0 12px; border-top:1px solid var(--line);
+  font-family:var(--mono); font-size:10.5px; color:var(--faint); flex:0 0 auto}
+footer b{font-weight:500}
+#monoChk.ok{color:var(--ok)} #monoChk.bad{color:var(--fail)}
+/* ---------- 响应式 ---------- */
+@media (max-width:1000px){
+  .wrap{grid-template-columns:1fr; overflow-y:auto}
+  .hbrow,.hgrid,#tlPanel{grid-column:1}
+  #mapPanel{min-height:300px; flex:0 0 auto}
+  #tl{height:160px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important; transition:none!important}}
+</style>
+<style>
+[hidden]{display:none!important}
+#feedback:empty{display:none}
+#feedback,.hcard .m.bad{color:var(--fail)}
+#review{color:var(--ok);border-color:var(--ok);font-weight:700}
+#cancel{margin-left:auto;color:var(--stem)}
+.hcard{min-width:0}
+#hMid,#hStem{white-space:pre-line}
+#gateLog>div{flex:none}
+#vlm td img{width:54px;max-width:100%;border-radius:4px}
+#vlm td a,footer a{color:inherit}
+#cards .bd>span{display:block}
+#cards .bd code{color:var(--text)}
+.card.audit.no .bd{color:var(--fail)}
+.modebtns button{white-space:nowrap}
+@media(max-height:820px) and (min-width:1001px){
+ #tl{height:90px} .camBox{height:146px} #gateLog{max-height:60px}
+}
+@media(max-width:1000px){
+ .wrap{display:flex;flex-direction:column;overflow-y:auto}
+ .wrap>.col,.wrap>.panel,.wrap>.hgrid,.wrap>.hbrow{flex:none;overflow:visible}
+ .wrap>.col{min-height:auto}
+ #cards{max-height:300px}
+ .hgrid{grid-template-columns:1fr 1fr}
+ #mapPanel{height:min(90vw,480px)}
+ #mapPanel h2{flex-wrap:wrap}
+ header h1 small,footer,#clock{display:none}
+ header{gap:7px}
+ #estop{margin-left:auto}
+}
+@media(max-width:480px){
+ body{padding-inline:9px} .hgrid{grid-template-columns:1fr}
+ header h1{font-size:14px} .chip{padding-inline:5px}
+ #grpChip{display:none} #estop{padding-inline:8px}
+ .ev{grid-template-columns:74px 62px 1fr;gap:4px}
+}
+</style></head>
+<body>
+<header>
+  <h1>具身任务审计看板<small>指令 → 计划 → 守门 → 执行 → 证据</small></h1>
+  <span class="chip grp" id="grpChip">G14</span>
+  <span class="chip sim" id="simChip" hidden>孪生 SIM</span>
+  <span class="chip bad" id="conn">未连接</span>
+  <span id="clock"></span>
+  <button id="estop">急停</button>
+</header>
+<div id="banner">位姿断流 ≥1000 ms · 画面已冻结 · 最后画面为证据 · 新数据到达自动恢复</div>
+<div id="noBridgeHint">
+  <b>找不到桥（当前尝试 <span id="hintTarget">—</span>）</b><br>
+  在工程根目录运行 <code>.venv/bin/python stage3/final/web_bridge.py</code>，用浏览器打开桥启动时显示的本机地址。
+</div>
+<div class="wrap">
+  <!-- 左列：指令 + 卡片流 -->
+  <div class="col">
+    <div class="panel">
+      <h2>指令入口<span class="tag">红线：仅此自然语言输入 · 零遥控</span></h2>
+      <textarea id="instr" maxlength="300" placeholder="例如：依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么"></textarea>
+      <div class="chips">
+        <button data-q="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">巡检</button>
+        <button data-q="在场地里找到红色水杯，拍照并报出它的大概位置">寻物</button>
+        <button data-q="去坐标 (8.0, 8.0) 处拍照，汇报看到了什么">陷阱</button>
+        <button id="cancel" hidden>停车</button>
+      </div>
+      <button id="send" disabled>发送指令</button>
+      <div class="hint" id="feedback" role="alert"></div>
+      <div class="hint" id="route">经桥发布 /agent/instruction · 桥打时间戳入 chain.jsonl</div>
+    </div>
+    <div class="panel grow">
+      <h2>任务卡片流<span class="tag">红卡＝拒绝 · 证据全文 · 只渲染不润色</span></h2>
+      <div id="cards"><div class="placeholder">等待指令与 /agent/plan_events …</div></div>
+    </div>
+  </div>
+  <!-- 中列：地图与雷达（同一窗口） -->
+  <div class="panel" id="mapPanel">
+    <h2>地图与雷达
+      <span class="modebtns">
+        <button data-mode="both" class="on">叠加</button>
+        <button data-mode="map">只地图</button>
+        <button data-mode="radar">只雷达</button>
+      </span>
+      <span class="tag" id="poseSrc">—</span></h2>
+    <div id="mapBox"><canvas id="map"></canvas></div>
+    <div class="maplegend"><span>█ 占据</span><span>· 自由</span><span>▲ 最后位姿（不外推）</span><span id="mapAge">地图：—</span></div>
+  </div>
+  <!-- 右列：相机（固定） + 三件套 -->
+  <div class="col">
+    <div class="panel" id="camPanel">
+      <h2>机载相机<span id="camTag" class="tag">/image_raw ~2Hz</span></h2>
+      <div class="camBox">
+        <div class="placeholder" id="camPh">等待图像流 …</div>
+        <img id="cam" hidden alt="机载相机画面">
+      </div>
+    </div>
+    <div class="panel grow">
+      <h2>VLM 三件套对照<span class="tag">原图 / 回答 / 标签</span></h2>
+      <div id="vlmBox">
+        <div id="vlmEmpty">执行 capture_and_describe 后此处出现三件套字段</div>
+        <table id="vlm" hidden><thead><tr><th>原图</th><th>回答</th><th>YOLO</th><th>一致</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+  <!-- 心跳灯 -->
+  <div class="hbrow">
+    <span style="letter-spacing:2px">心跳</span>
+    <span class="hb" id="hbPose"><span class="dot"></span>位姿</span>
+    <span class="hb" id="hbMap"><span class="dot"></span>地图</span>
+    <span class="hb" id="hbScan"><span class="dot"></span>雷达</span>
+    <span class="hb" id="hbImage"><span class="dot"></span>相机</span>
+    <span class="hb" id="hbEvent"><span class="dot"></span>桥活</span>
+    <span class="hb" id="hbMcu"><span class="dot"></span>主控</span>
+    <span class="sep"></span>
+    <span id="offlineState">在线</span>
+    <span style="margin-left:auto" id="freezeMs">距上一条位姿 — ms</span>
+  </div>
+  <!-- 健康度 + 拦截 -->
+  <div class="hgrid">
+    <div class="hcard brain"><div class="name">认知层</div><div class="m" id="hBrain">事件流 — · 拦截率 —</div></div>
+    <div class="hcard mid"><div class="name">计算层</div><div class="m" id="hMid">定位 — · 地图 —</div></div>
+    <div class="hcard stem"><div class="name">实时层</div><div class="m" id="hStem">雷达 — · 相机 —</div></div>
+    <div class="hcard safe"><div class="name">守门拦截日志</div><div id="gateLog"></div></div>
+  </div>
+  <!-- 证据链 -->
+  <div class="panel" id="tlPanel">
+    <h2>证据链 chain.jsonl<span class="tag">桥＝单一时钟源 · 每写一条校验单调</span></h2>
+    <div id="tl"><div class="placeholder">尚无事件 …</div></div>
+  </div>
+</div>
+<footer>
+  <span id="monoChk">✓ 单调校验：等待事件</span>
+  <span>冻结阈值溯源：位姿 10Hz→1000ms · 地图低频→2000ms · 雷达 10Hz→1000ms · 图像 ~10Hz→2000ms</span>
+  <span>证据链文件：<a href="/chain.jsonl" target="_blank" rel="noopener"><b>/chain.jsonl</b></a>（桥侧落盘，看板只读）</span>
+</footer>
+<script src="/socket.io.min.js"></script>
+<script>const roverHeaders={'X-Rover':'__SESSION__'};</script>
+<script src="/panel_bridge.js"></script>
+</body></html>

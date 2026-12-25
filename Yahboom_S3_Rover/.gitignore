@@ -1,0 +1,14 @@
+build*/
+sdkconfig
+sdkconfig.old
+sdkconfig.local*
+.env*
+.venv*/
+__pycache__/
+*.pyc
+managed_components/
+components/*/micro_ros_src/
+components/*/micro_ros_dev/
+components/*/esp32_toolchain.cmake
+stage3/final/chain.jsonl
+stage3/final/logs/

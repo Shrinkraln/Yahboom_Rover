@@ -1,0 +1,50 @@
+Left 0.08 m/s no feedback, offset=0 peak=207/1024 latch=410ms
+Left 0.08 m/s no feedback, offset=512 peak=637/1024 latch=410ms
+kinematics 9261 cases and protection tests passed
+synthetic full and missing sector scans passed
+X3 bytes=36852 good=454 bad=0 points=16140 complete=24 near=24 covered=0
+test_camera (test_gateway.TestGateway.test_camera) ... ok
+test_estop (test_gateway.TestGateway.test_estop) ... ok
+test_expired (test_gateway.TestGateway.test_expired) ... ok
+test_inhibit (test_gateway.TestGateway.test_inhibit) ... ok
+test_late_response (test_gateway.TestGateway.test_late_response) ... ok
+test_one_shot (test_gateway.TestGateway.test_one_shot) ... ok
+test_reject (test_gateway.TestGateway.test_reject) ... ok
+test_stop_in_motion (test_gateway.TestGateway.test_stop_in_motion) ... ok
+test_translate (test_gateway.TestGateway.test_translate) ... ok
+test_web (test_gateway.TestGateway.test_web) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.176s
+
+OK
+test_confirm_and_expire (__main__.Routes.test_confirm_and_expire) ... ok
+test_course (__main__.Routes.test_course) ... ok
+test_disconnect (__main__.Routes.test_disconnect) ... ok
+test_duplicate_browser (__main__.Routes.test_duplicate_browser) ... ok
+test_estop (__main__.Routes.test_estop) ... ok
+test_nonfinite_scan (__main__.Routes.test_nonfinite_scan) ... 2026-12-24 04:32:16,331 INFO /scan 首条收到：3 束 · range_max=12.00 m
+ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.369s
+
+OK
+2026-12-24 04:32:17,588 INFO Dashboard http://127.0.0.1:37059/  mode=sim-offline
+pydantic_settings/sources/utils.py:47: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.
+  warnings.warn(
+Processing request of type ListToolsRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+MCP + dashboard chain OK
+pydantic_settings/sources/utils.py:47: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.
+  warnings.warn(
+Processing request of type ListToolsRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+MCP stdio OK ['camera_snapshot', 'emergency_stop', 'execute', 'propose', 'status', 'stop']

@@ -1,0 +1,116 @@
+2026-12-25T11:40:11.767+08:00 +0.000 [START] ttyUSB0 115200 8N1 seconds=120 udp=9999 icmp=True
+2026-12-25T11:40:11.833+08:00 +0.067 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=67.,level=-43.) esp_icmp=reply=62.2ms
+2026-12-25T11:40:12.375+08:00 +0.608 [UART] I (39261) link_diag: sid=1 ping_rc=0 elapsed_ms=8 misses=0/4 ap=1 rssi=-31 ch=9 pub_err=51,0,8,0 last_pub_rc=1
+2026-12-25T11:40:12.665+08:00 +0.898 [UART] I (39553) X3: ok=4784 bad=0 min=0.191m sectors_ok=1 missing=0x000 period_ms=126.3 age_ms=59
+2026-12-25T11:40:12.782+08:00 +1.015 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=69.,level=-41.) esp_icmp=reply=9.85ms
+2026-12-25T11:40:13.400+08:00 +1.633 [UART] I (40287) link_diag: sid=1 ping_rc=0 elapsed_ms=28 misses=0/4 ap=1 rssi=-41 ch=9 pub_err=50,0,8,0 last_pub_rc=1
+2026-12-25T11:40:13.792+08:00 +2.025 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-37.) esp_icmp=reply=20.4ms
+2026-12-25T11:40:14.198+08:00 +2.431 [UART] I (41089) rover: state=5 active=0 counts=-1,1,-34,-16 heap=174888
+2026-12-25T11:40:14.485+08:00 +2.718 [UART] I (41372) link_diag: sid=1 ping_rc=1 elapsed_ms=109 misses=1/4 ap=1 rssi=-43 ch=9 pub_err=49,0,8,0 last_pub_rc=1
+2026-12-25T11:40:15.486+08:00 +3.719 [UART] I (42372) link_diag: sid=1 ping_rc=1 elapsed_ms=112 misses=2/4 ap=1 rssi=-49 ch=9 pub_err=44,0,7,0 last_pub_rc=1
+2026-12-25T11:40:15.669+08:00 +3.902 [UART] I (42558) X3: ok=5126 bad=0 min=0.192m sectors_ok=1 missing=0x000 period_ms=115.5 age_ms=54
+2026-12-25T11:40:15.770+08:00 +4.003 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-26.) esp_icmp=no_reply
+2026-12-25T11:40:15.829+08:00 +4.062 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=5.62ms
+2026-12-25T11:40:16.437+08:00 +4.670 [UART] I (43324) link_diag: sid=1 ping_rc=0 elapsed_ms=50 misses=0/4 ap=1 rssi=-39 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:16.834+08:00 +5.067 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-32.) esp_icmp=reply=10.5ms
+2026-12-25T11:40:17.198+08:00 +5.431 [UART] I (44089) rover: state=5 active=0 counts=-1,1,-34,-16 heap=174888
+2026-12-25T11:40:17.484+08:00 +5.717 [UART] I (44372) link_diag: sid=1 ping_rc=1 elapsed_ms=101 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:17.831+08:00 +6.064 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-38.) esp_icmp=reply=6.82ms
+2026-12-25T11:40:18.419+08:00 +6.652 [UART] I (45307) link_diag: sid=1 ping_rc=0 elapsed_ms=28 misses=0/4 ap=1 rssi=-42 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:18.686+08:00 +6.919 [UART] I (45575) X3: ok=5473 bad=0 min=0.186m sectors_ok=1 missing=0x000 period_ms=125.5 age_ms=59
+2026-12-25T11:40:18.850+08:00 +7.083 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.) esp_icmp=reply=25.9ms
+2026-12-25T11:40:19.443+08:00 +7.676 [UART] I (46330) link_diag: sid=1 ping_rc=0 elapsed_ms=40 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=49,0,8,0 last_pub_rc=1
+2026-12-25T11:40:19.850+08:00 +8.083 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=25.3ms
+2026-12-25T11:40:20.200+08:00 +8.433 [UART] I (47091) rover: state=5 active=0 counts=-1,1,-34,-16 heap=174372
+2026-12-25T11:40:20.491+08:00 +8.724 [UART] I (47380) link_diag: sid=1 ping_rc=0 elapsed_ms=85 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=48,0,8,0 last_pub_rc=1
+2026-12-25T11:40:20.868+08:00 +9.101 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=45.1ms
+2026-12-25T11:40:21.527+08:00 +9.760 [UART] I (48416) link_diag: sid=1 ping_rc=1 elapsed_ms=113 misses=1/4 ap=1 rssi=-41 ch=9 pub_err=46,0,8,0 last_pub_rc=1
+2026-12-25T11:40:21.711+08:00 +9.944 [UART] I (48601) X3: ok=5821 bad=0 min=0.183m sectors_ok=1 missing=0x000 period_ms=115.3 age_ms=79
+2026-12-25T11:40:21.914+08:00 +10.147 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=89.8ms
+2026-12-25T11:40:22.527+08:00 +10.760 [UART] I (49416) link_diag: sid=1 ping_rc=1 elapsed_ms=111 misses=2/4 ap=1 rssi=-42 ch=9 pub_err=44,0,7,0 last_pub_rc=1
+2026-12-25T11:40:23.200+08:00 +11.433 [UART] I (50093) rover: state=5 active=0 counts=-1,1,-34,-16 heap=174372
+2026-12-25T11:40:23.535+08:00 +11.768 [UART] I (50424) link_diag: sid=1 ping_rc=1 elapsed_ms=112 misses=3/4 ap=1 rssi=-41 ch=9 pub_err=45,0,6,0 last_pub_rc=1
+2026-12-25T11:40:23.826+08:00 +12.059 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.) esp_icmp=no_reply
+2026-12-25T11:40:24.440+08:00 +12.673 [UART] I (51328) link_diag: sid=1 ping_rc=0 elapsed_ms=15 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=44,0,7,0 last_pub_rc=1
+2026-12-25T11:40:24.725+08:00 +12.958 [UART] I (51614) X3: ok=6166 bad=0 min=0.184m sectors_ok=1 missing=0x000 period_ms=146.2 age_ms=55
+2026-12-25T11:40:24.879+08:00 +13.112 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.) esp_icmp=no_reply
+2026-12-25T11:40:25.536+08:00 +13.769 [UART] I (52423) link_diag: sid=1 ping_rc=1 elapsed_ms=108 misses=1/4 ap=1 rssi=-41 ch=9 pub_err=49,0,8,0 last_pub_rc=1
+2026-12-25T11:40:25.923+08:00 +14.156 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=990ms
+2026-12-25T11:40:26.039+08:00 +14.273 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=62.6ms
+2026-12-25T11:40:26.204+08:00 +14.437 [UART] I (53093) rover: state=5 active=0 counts=-1,1,-34,-16 heap=159732
+2026-12-25T11:40:26.550+08:00 +14.783 [UART] I (53435) link_diag: sid=1 ping_rc=1 elapsed_ms=110 misses=2/4 ap=1 rssi=-40 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:27.103+08:00 +15.336 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.) esp_icmp=reply=127ms
+2026-12-25T11:40:27.457+08:00 +15.690 [UART] I (54342) link_diag: sid=1 ping_rc=0 elapsed_ms=18 misses=0/4 ap=1 rssi=-39 ch=9 pub_err=44,0,7,0 last_pub_rc=1
+2026-12-25T11:40:27.743+08:00 +15.976 [UART] I (54627) X3: ok=6511 bad=0 min=0.190m sectors_ok=1 missing=0x000 period_ms=116.2 age_ms=59
+2026-12-25T11:40:28.018+08:00 +16.251 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-40.) esp_icmp=reply=41.4ms
+2026-12-25T11:40:28.557+08:00 +16.790 [UART] I (55439) link_diag: sid=1 ping_rc=1 elapsed_ms=102 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=50,0,8,0 last_pub_rc=1
+2026-12-25T11:40:29.210+08:00 +17.443 [UART] I (56095) rover: state=5 active=0 counts=-1,1,-34,-16 heap=157020
+2026-12-25T11:40:29.567+08:00 +17.800 [UART] I (56449) link_diag: sid=1 ping_rc=1 elapsed_ms=111 misses=2/4 ap=1 rssi=-39 ch=9 pub_err=45,0,8,0 last_pub_rc=1
+2026-12-25T11:40:29.609+08:00 +17.842 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.) esp_icmp=reply=632ms
+2026-12-25T11:40:30.133+08:00 +18.366 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-30.) esp_icmp=reply=156ms
+2026-12-25T11:40:30.579+08:00 +18.812 [UART] I (57458) link_diag: sid=1 ping_rc=1 elapsed_ms=113 misses=3/4 ap=1 rssi=-41 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:30.760+08:00 +18.993 [UART] I (57641) X3: ok=6857 bad=0 min=0.184m sectors_ok=1 missing=0x000 period_ms=115.3 age_ms=51
+2026-12-25T11:40:30.995+08:00 +19.228 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-31.) esp_icmp=reply=16.9ms
+2026-12-25T11:40:31.567+08:00 +19.800 [UART] I (58446) link_diag: sid=1 ping_rc=1 elapsed_ms=101 misses=4/4 ap=1 rssi=-42 ch=9 pub_err=44,0,8,0 last_pub_rc=1
+2026-12-25T11:40:31.574+08:00 +19.807 [UART] W (58446) link_diag: sid=1 exit=heartbeat spin_rc=0 misses=4 uptime_ms=52449
+2026-12-25T11:40:31.578+08:00 +19.812 [UART] I (58451) wheel_diag: NO_LINK dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:40:32.007+08:00 +20.240 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.) esp_icmp=reply=30.1ms
+2026-12-25T11:40:32.213+08:00 +20.446 [UART] I (59096) rover: state=2 active=0 counts=-1,1,-34,-16 heap=177156
+2026-12-25T11:40:33.009+08:00 +21.242 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=32.4ms
+2026-12-25T11:40:33.453+08:00 +21.686 [UART] I (60336) ROS: /s3_esp32 online sid=2
+2026-12-25T11:40:33.478+08:00 +21.711 [UART] I (60358) wheel_diag: OBSTACLE dt_ms=50 pwm=0,0,0,0 dH=0,0,0,0
+2026-12-25T11:40:33.776+08:00 +22.009 [UART] I (60654) X3: ok=7202 bad=0 min=0.185m sectors_ok=1 missing=0x000 period_ms=137.0 age_ms=30
+2026-12-25T11:40:33.992+08:00 +22.225 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-32.) esp_icmp=reply=14.2ms
+2026-12-25T11:40:34.529+08:00 +22.762 [UART] I (61405) link_diag: sid=2 ping_rc=0 elapsed_ms=60 misses=0/4 ap=1 rssi=-38 ch=9 pub_err=50,0,9,0 last_pub_rc=1
+2026-12-25T11:40:35.219+08:00 +23.453 [UART] I (62099) rover: state=5 active=0 counts=-1,1,-34,-16 heap=173940
+2026-12-25T11:40:35.498+08:00 +23.731 [UART] I (62373) link_diag: sid=2 ping_rc=0 elapsed_ms=22 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:35.978+08:00 +24.211 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-37.) esp_icmp=no_reply
+2026-12-25T11:40:36.146+08:00 +24.379 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-30.) esp_icmp=reply=114ms
+2026-12-25T11:40:36.569+08:00 +24.802 [UART] I (63442) link_diag: sid=2 ping_rc=0 elapsed_ms=68 misses=0/4 ap=1 rssi=-39 ch=9 pub_err=50,0,8,0 last_pub_rc=1
+2026-12-25T11:40:36.794+08:00 +25.027 [UART] I (63669) X3: ok=7552 bad=0 min=0.186m sectors_ok=1 missing=0x000 period_ms=116.3 age_ms=30
+2026-12-25T11:40:37.041+08:00 +25.274 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.) esp_icmp=reply=9.69ms
+2026-12-25T11:40:37.618+08:00 +25.851 [UART] I (64491) link_diag: sid=2 ping_rc=1 elapsed_ms=102 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:38.226+08:00 +26.459 [UART] I (65101) rover: state=5 active=0 counts=-1,1,-34,-16 heap=172492
+2026-12-25T11:40:38.268+08:00 +26.501 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.) esp_icmp=reply=235ms
+2026-12-25T11:40:38.633+08:00 +26.866 [UART] I (65505) link_diag: sid=2 ping_rc=1 elapsed_ms=112 misses=2/4 ap=1 rssi=-40 ch=9 pub_err=45,0,8,0 last_pub_rc=1
+2026-12-25T11:40:39.104+08:00 +27.337 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=70.8ms
+2026-12-25T11:40:39.592+08:00 +27.825 [UART] I (66461) link_diag: sid=2 ping_rc=0 elapsed_ms=66 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=44,0,8,0 last_pub_rc=1
+2026-12-25T11:40:39.823+08:00 +28.056 [UART] I (66694) X3: ok=7902 bad=0 min=0.185m sectors_ok=1 missing=0x000 period_ms=138.0 age_ms=29
+2026-12-25T11:40:40.184+08:00 +28.417 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=152ms
+2026-12-25T11:40:40.634+08:00 +28.867 [UART] I (67503) link_diag: sid=2 ping_rc=1 elapsed_ms=100 misses=1/4 ap=1 rssi=-39 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:41.042+08:00 +29.275 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=10.5ms
+2026-12-25T11:40:41.254+08:00 +29.487 [UART] I (68107) rover: state=5 active=0 counts=-1,1,-34,-16 heap=165468
+2026-12-25T11:40:41.602+08:00 +29.835 [UART] I (68471) link_diag: sid=2 ping_rc=0 elapsed_ms=66 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=45,0,8,0 last_pub_rc=1
+2026-12-25T11:40:42.652+08:00 +30.885 [UART] I (69519) link_diag: sid=2 ping_rc=1 elapsed_ms=102 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:42.841+08:00 +31.074 [UART] I (69709) X3: ok=8249 bad=0 min=0.186m sectors_ok=1 missing=0x000 period_ms=116.0 age_ms=19
+2026-12-25T11:40:43.033+08:00 +31.266 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-38.) esp_icmp=no_reply
+2026-12-25T11:40:43.427+08:00 +31.660 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=341ms
+2026-12-25T11:40:43.614+08:00 +31.847 [UART] I (70480) link_diag: sid=2 ping_rc=0 elapsed_ms=58 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=45,0,8,0 last_pub_rc=1
+2026-12-25T11:40:44.148+08:00 +32.381 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-39.) esp_icmp=reply=60.8ms
+2026-12-25T11:40:44.259+08:00 +32.492 [UART] I (71128) rover: state=5 active=0 counts=-1,1,-34,-16 heap=173424
+2026-12-25T11:40:44.659+08:00 +32.892 [UART] I (71524) link_diag: sid=2 ping_rc=0 elapsed_ms=97 misses=0/4 ap=1 rssi=-41 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:45.578+08:00 +33.811 [UART] I (72442) link_diag: sid=2 ping_rc=0 elapsed_ms=14 misses=0/4 ap=1 rssi=-38 ch=9 pub_err=45,0,8,0 last_pub_rc=1
+2026-12-25T11:40:45.848+08:00 +34.081 [UART] I (72713) X3: ok=8593 bad=0 min=0.185m sectors_ok=1 missing=0x000 period_ms=124.1 age_ms=0
+2026-12-25T11:40:46.087+08:00 +34.321 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=no_reply
+2026-12-25T11:40:46.174+08:00 +34.407 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=34.4ms
+2026-12-25T11:40:46.677+08:00 +34.911 [UART] I (73540) link_diag: sid=2 ping_rc=1 elapsed_ms=112 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=50,0,8,0 last_pub_rc=1
+2026-12-25T11:40:47.263+08:00 +35.496 [UART] I (74130) rover: state=5 active=0 counts=-1,1,-34,-16 heap=157628
+2026-12-25T11:40:47.291+08:00 +35.524 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-38.) esp_icmp=reply=149ms
+2026-12-25T11:40:47.633+08:00 +35.866 [UART] I (74496) link_diag: sid=2 ping_rc=0 elapsed_ms=67 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=44,0,8,0 last_pub_rc=1
+2026-12-25T11:40:48.166+08:00 +36.399 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-33.) esp_icmp=reply=23.8ms
+2026-12-25T11:40:48.590+08:00 +36.823 [UART] I (75452) link_diag: sid=2 ping_rc=0 elapsed_ms=12 misses=0/4 ap=1 rssi=-38 ch=9 pub_err=47,0,8,0 last_pub_rc=1
+2026-12-25T11:40:48.868+08:00 +37.101 [UART] I (75730) X3: ok=8942 bad=0 min=0.185m sectors_ok=1 missing=0x000 period_ms=106.3 age_ms=0
+2026-12-25T11:40:49.152+08:00 +37.385 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-34.) esp_icmp=reply=11.1ms
+2026-12-25T11:40:49.686+08:00 +37.919 [UART] I (76546) link_diag: sid=2 ping_rc=1 elapsed_ms=104 misses=1/4 ap=1 rssi=-40 ch=9 pub_err=50,0,8,0 last_pub_rc=1
+2026-12-25T11:40:50.190+08:00 +38.423 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-30.) esp_icmp=reply=48.0ms
+2026-12-25T11:40:50.267+08:00 +38.500 [UART] I (77131) rover: state=5 active=0 counts=-1,1,-34,-16 heap=174872
+2026-12-25T11:40:50.625+08:00 +38.858 [UART] I (77484) link_diag: sid=2 ping_rc=0 elapsed_ms=32 misses=0/4 ap=1 rssi=-39 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:51.398+08:00 +39.631 [NET] local_udp9999=udp(inode=74432,rxq=0,drops=0) pc_wifi=wlp8s0(link=70.,level=-38.) esp_icmp=reply=256ms
+2026-12-25T11:40:51.702+08:00 +39.935 [UART] I (78561) link_diag: sid=2 ping_rc=1 elapsed_ms=101 misses=1/4 ap=1 rssi=-39 ch=9 pub_err=49,0,8,0 last_pub_rc=1
+2026-12-25T11:40:51.900+08:00 +40.133 [UART] I (78759) X3: ok=9285 bad=0 min=0.186m sectors_ok=1 missing=0x000 period_ms=116.1 age_ms=0
+2026-12-25T11:40:52.628+08:00 +40.861 [UART] I (79485) link_diag: sid=2 ping_rc=0 elapsed_ms=23 misses=0/4 ap=1 rssi=-40 ch=9 pub_err=45,0,7,0 last_pub_rc=1
+2026-12-25T11:40:52.630+08:00 +40.863 [END] 用户提前结束
+2026-12-25T11:40:52.630+08:00 +40.863 [SUMMARY] online=1 state_NO_LINK=1 state_OBSTACLE=2 uart_lines=70 x3_lines=14
+2026-12-25T11:40:52.630+08:00 +40.863 [SUMMARY] online_to_NO_LINK_ms=[]
+2026-12-25T11:40:52.630+08:00 +40.863 [SUMMARY] NO_LINK_to_online_ms=[1885]
+2026-12-25T11:40:52.630+08:00 +40.863 [SUMMARY] 时间差按 MCU 日志毫秒计算。WiFi 提示行数不等于断线次数，UDP 绑定不证明 Agent 正常响应。

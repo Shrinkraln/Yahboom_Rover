@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "yahboom-rover": {
+      "command": "/ABSOLUTE/PATH/Yahboom_S3_Rover/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/Yahboom_S3_Rover/stage3/final/web_bridge.py", "--mcp"],
+      "env": {"ROS_DOMAIN_ID":"20","RCUTILS_LOGGING_USE_STDOUT":"0"}
+    }
+  }
+}
