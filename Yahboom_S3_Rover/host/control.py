@@ -180,6 +180,17 @@ class Controller:
             with self.lock:
                 if version==self.generation:
                     self.bus.send(ZERO)
+        # 零速后复核：点动最后一瞬触发的锁存保护不能由“发送完成”掩盖。
+        zero_at=self.clock()
+        deadline=zero_at+.4
+        while self.clock()<deadline:
+            s=self.bus.state()
+            if s["age"]>.6 or s["age"]>=self.clock()-zero_at:
+                time.sleep(.05)
+                continue
+            if s["reason"] in ("FEEDBACK","ESTOP"):
+                raise ValueError("零速后复核：MCU 锁存 "+s["reason"]+"，需整车断电重启")
+            break
         return {"result":"发送完成，已下发零速","frames":sent,"live":self.bus.live}
 
 class DryBus:

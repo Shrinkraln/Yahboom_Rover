@@ -470,7 +470,10 @@ class Bridge:
                         before=self.last_gate
                         self.last_gate=reason
                         if reason not in ("READY","TIMEOUT","EXTERNAL") and (before or reason!="STALE"):
-                            event("interlock",reason=reason,note="MCU · "+reason)
+                            note="MCU · "+reason
+                            if reason in ("FEEDBACK","ESTOP"):
+                                note+="（锁存，整车断电重启解除）"
+                            event("interlock",reason=reason,note=note)
 
             time.sleep(0.025)
 

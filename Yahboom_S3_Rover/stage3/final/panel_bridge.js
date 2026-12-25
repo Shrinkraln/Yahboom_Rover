@@ -46,7 +46,7 @@ let reviewToken=null,reviewTimer=null,lastStatus=0,routeMode="",car=null;
 const words={forward:"前进",back:"后退",left:"左移",right:"右移",ccw:"左转",cw:"右转"};
 const states={DISABLED:"PWM 未使能",NO_LINK:"遥测断开",NO_SCAN:"等待雷达",BLIND:"扫描覆盖不足",
   OBSTACLE:"近障停车",TIMEOUT:"等待指令",INVALID:"指令无效",NEED_ZERO:"等待零速",RUN_LIMIT:"连续运行超时",
-  ESTOP:"急停锁定",FEEDBACK:"轮速反馈异常锁定",OVERRUN:"控制超时",STALE:"状态过期",READY:"就绪"};
+  ESTOP:"急停锁存",FEEDBACK:"轮速反馈异常锁存",OVERRUN:"控制超时",STALE:"状态过期",READY:"就绪"};
 const directions=Array.from(document.querySelectorAll("#pad [data-dir]"));
 let jogChoice="",jogBusy=false;
 function jogBlock(){
@@ -55,7 +55,8 @@ function jogBlock(){
   if(car.local_estop || estopArmed)return "急停处理中或已锁定";
   if(!car.live)return "";
   if(!Number.isFinite(car.age) || car.age>.45)return "等待新的 /car/status";
-  if(car.reason==="FEEDBACK")return "轮速反馈异常已锁定 · 断电检查驱动与编码器，查看串口 wheel_fault";
+  if(car.reason==="FEEDBACK")return "轮速反馈异常已锁存 · 需整车断电重启，串口 wheel_fault 记录原因";
+  if(car.reason==="ESTOP")return "急停已锁存 · 需整车断电重启";
   if(!["READY","TIMEOUT","NEED_ZERO","RUN_LIMIT"].includes(car.reason))
     return states[car.reason] || "主控未就绪";
   if(!car.matched)return "请检查 /cmd_vel 发布和订阅数量";
