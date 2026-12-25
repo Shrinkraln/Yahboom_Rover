@@ -144,6 +144,7 @@ void lidar_task(void *arg)
 {
     static Parser parser;
     static Scan scan;
+    unsigned turns=0;
     uint8_t buf[256];
     int64_t last=0;
     for (;;) {
@@ -151,12 +152,13 @@ void lidar_task(void *arg)
         int64_t now=esp_timer_get_time();
         for(int i=0;i<n;i++) {
             ParseEvent e=x3_feed(&parser,buf[i],now,&scan);
+            if(e==REVOLUTION) turns++;
             if(e!=PARTIAL) on_lidar(e,&scan,parser.last_min);
         }
         if(now-last>3000000) {
-            ESP_LOGI("X3","ok=%u bad=%u min=%.3fm sectors_ok=%d missing=0x%03x period_ms=%.1f age_ms=%lld",
+            ESP_LOGI("X3","ok=%u bad=%u min=%.3fm sectors_ok=%d missing=0x%03x period_ms=%.1f age_ms=%lld turns=%u",
                      parser.good,parser.bad,scan.minimum,scan.covered,0xfffu^scan.sector_mask,
-                     1000.0*scan.period,(long long)((now-scan.at)/1000));
+                     1000.0*scan.period,(long long)((now-scan.at)/1000),turns);
             last=now;
         }
     }

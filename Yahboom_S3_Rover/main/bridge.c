@@ -66,6 +66,10 @@ static void frames(void)
 // Diagnostic counters are owned by the micro-ROS task alone.
 static unsigned pub_err[4];
 static int last_pub_rc;
+typedef struct {
+    unsigned attempts, stale, max_wait_ms, max_call_ms;
+} ScanStats;
+static ScanStats scan_stats;
 static void send_msg(rcl_publisher_t *p,const void *msg,unsigned slot)
 {
     rcl_ret_t rc=rcl_publish(p,msg,NULL);
@@ -83,10 +87,13 @@ static void trace_probe(unsigned sid,int rc,int elapsed_ms,int misses)
     ESP_LOGI("link_diag","sid=%u ping_rc=%d elapsed_ms=%d misses=%d/4 ap=%d rssi=%d ch=%d pub_err=%u,%u,%u,%u last_pub_rc=%d",
         sid,rc,elapsed_ms,misses,joined,joined?(int)ap.rssi:0,joined?(int)ap.primary:0,
         pub_err[0],pub_err[1],pub_err[2],pub_err[3],last_pub_rc);
+    ESP_LOGI("scan_diag","sid=%u attempts=%u stale=%u max_wait_ms=%u max_call_ms=%u",
+        sid,scan_stats.attempts,scan_stats.stale,scan_stats.max_wait_ms,scan_stats.max_call_ms);
+    scan_stats=(ScanStats){0};
     memset(pub_err,0,sizeof(pub_err));
     last_pub_rc=0;
 }
-static void telemetry(rcl_publisher_t pub[4],bool slow)
+static void publish_motion(rcl_publisher_t pub[4])
 {
     State s;
     read_state(&s);
@@ -110,13 +117,51 @@ static void telemetry(rcl_publisher_t pub[4],bool slow)
     imu.angular_velocity.z=s.velocity.w;
     last=s;
     send_msg(&pub[1],&imu,1);
-    if (!slow) return;
+}
+
+static void publish_status(rcl_publisher_t pub[4])
+{
+    State s;
+    read_state(&s);
     std_msgs__msg__UInt32 status={.data=s.reason|(s.active?256:0)|(N_MOTORS==4?512:0)};
     send_msg(&pub[3],&status,3);
-    if(read_scan(&sweep) && esp_timer_get_time()-sweep.at<350000) {
-        laser.header.stamp=stamp(sweep.at-(int64_t)(sweep.period*1e6f));
-        laser.scan_time=sweep.period;
-        send_msg(&pub[2],&laser,2);
+}
+
+static bool publish_scan(rcl_publisher_t pub[4])
+{
+    if (!read_scan(&sweep)) return false;
+    int64_t start=esp_timer_get_time();
+    int64_t wait=start-sweep.at;
+    if (wait>=350000) {
+        scan_stats.stale++;
+        return false;
+    }
+    // LaserScan is stamped at the start of the revolution, not when polled.
+    laser.header.stamp=stamp(sweep.at-(int64_t)(sweep.period*1e6f));
+    laser.scan_time=sweep.period;
+    scan_stats.attempts++;
+    unsigned waited=(unsigned)(wait/1000);
+    if (waited>scan_stats.max_wait_ms) scan_stats.max_wait_ms=waited;
+    send_msg(&pub[2],&laser,2);
+    unsigned elapsed=(unsigned)((esp_timer_get_time()-start)/1000);
+    if (elapsed>scan_stats.max_call_ms) scan_stats.max_call_ms=elapsed;
+    return true;
+}
+
+// At most one reliable publication per executor pass. Skip missed ticks.
+static int64_t next_due(int64_t due,int64_t now,int64_t period)
+{
+    return due && now-due<period ? due+period : now+period;
+}
+static void telemetry(rcl_publisher_t pub[4],int64_t now,int64_t *motion_due,int64_t *status_due)
+{
+    if (now>=*status_due) {
+        publish_status(pub);
+        *status_due=next_due(*status_due,now,100000);
+    }
+    if (!publish_scan(pub) && now>=*motion_due) {
+        publish_motion(pub);
+        *motion_due=next_due(*motion_due,now,50000);
     }
 }
 #define TRY(call) do {if ((call)!=RCL_RET_OK) {ESP_LOGW("ROS","init failed line %d",__LINE__); goto done;}}while(0)
@@ -128,6 +173,7 @@ static void session(void)
     int spin_rc=0,misses=0;
     const char *why="setup";
     int64_t started=0;
+    scan_stats=(ScanStats){0};
     memset(pub_err,0,sizeof(pub_err));
     last_pub_rc=0;
     rcl_allocator_t alloc=rcl_get_default_allocator();
@@ -179,7 +225,13 @@ static void session(void)
             TRY(rclc_publisher_init_best_effort(&pub[np],&node,types[np],topics[np]));
         } else {
             TRY(rclc_publisher_init_default(&pub[np],&node,types[np],topics[np]));
-            rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&pub[np]),3);
+        }
+    }
+    // Short, bounded ACK wait on the shared XRCE reliable stream.
+    for (int i=0;i<=2;i+=2) {
+        if (rmw_uros_set_publisher_session_timeout(rcl_publisher_get_rmw_handle(&pub[i]),12)!=RMW_RET_OK) {
+            why="publisher_timeout";
+            goto done;
         }
     }
     rmw_qos_profile_t qos=rmw_qos_profile_default;
@@ -196,7 +248,7 @@ static void session(void)
     if (rmw_uros_sync_session(500)==RMW_RET_OK && rmw_uros_epoch_synchronized())
         offset_ns=rmw_uros_epoch_nanos()-esp_timer_get_time()*1000;
     else ESP_LOGW("ROS","clock not synchronized, using uptime");
-    int64_t fast=0,slow=0,ping=esp_timer_get_time();
+    int64_t motion_due=0,status_due=0,ping=esp_timer_get_time();
     started=ping;
     read_state(&last);
     on_link(true);
@@ -209,11 +261,7 @@ static void session(void)
             break;
         }
         int64_t now=esp_timer_get_time();
-        if(now>=fast) {
-            telemetry(pub,now>=slow);
-            fast=fast && now-fast<20000 ? fast+20000 : now+20000;
-            if(now>=slow) slow=slow && now-slow<100000 ? slow+100000 : now+100000;
-        }
+        telemetry(pub,now,&motion_due,&status_due);
         if(now-ping>=1000000) {
             ping=now;
             const int64_t before=esp_timer_get_time();

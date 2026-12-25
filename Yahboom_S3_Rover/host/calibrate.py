@@ -156,21 +156,25 @@ class Monitor:
         for key, cls, read in (("odom", Odometry, pose), ("scan", LaserScan, scan_stats),
                                ("status", UInt32, lambda m: int(m.data))):
             def callback(msg, k=key, fn=read):
+                arrived = time.monotonic()
+                timestamp = stamp(msg) if k != "status" else None
+                age = node.get_clock().now().nanoseconds * 1e-9 - timestamp if timestamp is not None else None
                 try:
                     value = fn(msg)
+                    if k == "scan":
+                        value = (*value, msg.scan_time)
                 except ValueError:
                     value = None
-                timestamp = stamp(msg) if k != "status" else None
                 with self.lock:
-                    self.data[k].append((time.monotonic(), timestamp, value))
+                    self.data[k].append((arrived, timestamp, value, age))
             node.create_subscription(cls, self.topics[key], callback, qos_profile_sensor_data)
 
     def snapshot(self, start, verbose=False):
         with self.lock:
             now = time.monotonic()
+            clock = self.node.get_clock().now().nanoseconds * 1e-9
             data = {k: [r for r in v if r[0] >= start] for k, v in self.data.items()}
         issues = []
-        clock = self.node.get_clock().now().nanoseconds * 1e-9
         for k, events in data.items():
             topic = self.topics[k]
             count = self.node.count_publishers(topic)
@@ -196,15 +200,34 @@ class Monitor:
             if len(events) < 2:
                 issues.append(f"{topic} 仅收到 {len(events)} 帧，检查数据流")
                 continue
-            if gap > LIMITS[k] or any(e[2] is None for e in events):
-                issues.append(topic + " 数据中断或无效，本次不用于校准")
+            if gap > LIMITS[k]:
+                issues.append(f"{topic} 接收中断 {gap:.3f}s，限值 {LIMITS[k]:.2f}s")
+            invalid = sum(e[2] is None for e in events)
+            if invalid:
+                issues.append(f"{topic} 无效数据 {invalid} 帧")
+            if k == "scan":
+                scans = [e[2] for e in events if e[2] is not None]
+                bad = sum(not v[0] for v in scans)
+                if bad:
+                    issues.append(f"{topic} 雷达覆盖、格式或周期异常 {bad} 帧")
+                if verbose and scans:
+                    print(f"  单圈周期中位数 {statistics.median(v[2] for v in scans):.3f} s，"
+                          f"异常 {bad} 帧")
             if k != "status":
                 ts = [e[1] for e in events]
-                if any(b < a or b-a > LIMITS[k] for a, b in zip(ts, ts[1:])):
-                    issues.append(topic + " 时间戳跳变")
+                steps = [b-a for a, b in zip(ts, ts[1:])]
+                if min(steps) < 0:
+                    issues.append(f"{topic} 时间戳回退 {-min(steps):.3f}s")
+                if max(steps) > LIMITS[k]:
+                    issues.append(f"{topic} 相邻帧时间戳前跳 {max(steps):.3f}s")
                 age = clock - ts[-1]
+                if verbose:
+                    ages = [e[3] for e in events]
+                    print(f"  最大时间戳间隔 {max(steps):.3f} s，"
+                          f"接收时帧龄 中位数 {statistics.median(ages):.3f} s 最大 {max(ages):.3f} s，"
+                          f"末帧接收时 {ages[-1]:.3f} s，之后等待 {now-events[-1][0]:.3f} s")
                 if not -.1 <= age <= .6:
-                    issues.append(f"{topic} 时钟差 {age:.2f}s，检查 micro-ROS 对时")
+                    issues.append(f"{topic} 结束时末帧帧龄 {age:.3f}s 超出 [-0.1, 0.6]s")
         if issues:
             raise ValueError("；".join(issues))
         statuses = [e[2] for e in data["status"]]
@@ -213,14 +236,12 @@ class Monitor:
             if not code & 512 or reason not in (0, 6):
                 name = REASONS[reason] if reason < len(REASONS) else str(reason)
                 raise ValueError("非四轮或保护触发 " + name)
-        if not all(e[2][0] for e in data["scan"]):
-            raise ValueError("雷达覆盖或周期异常")
         odom = [e[2] for e in data["odom"]]
         if verbose:
             print(f"最近回波 {min(e[2][1] for e in data['scan']):.3f} m，静止漂移",
                   units(delta(odom[0], odom[-1])), "mm / mm / °")
-        tail = [p for t, _, p in data["odom"] if t >= now - .5]
-        if (len(tail) < 3 or any(c & 256 for t, _, c in data["status"] if t >= now-.5)
+        tail = [p for t, _, p, _ in data["odom"] if t >= now - .5]
+        if (len(tail) < 3 or any(c & 256 for t, _, c, _ in data["status"] if t >= now-.5)
                 or any(math.dist(p[:2], odom[-1][:2]) > .002 or
                        abs(wrap(p[2]-odom[-1][2])) > .01 for p in tail)):
             raise ValueError("车还未停稳，静止一秒后再采样")

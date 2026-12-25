@@ -98,15 +98,15 @@ class Calibration(unittest.TestCase):
         m.topics = {k: "/"+k for k in cal.LIMITS}
         m.node = Obj(count_publishers=lambda k: 1, get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=101000000000)))
         ts = [i/10 for i in range(11)]
-        m.data = {"odom":[(t,100+t,(0.,0.,0.)) for t in ts],
-                  "scan":[(t,100+t,(True,.8)) for t in ts],
-                  "status":[(t,None,512+6) for t in ts]}
+        m.data = {"odom":[(t,100+t,(0.,0.,0.),0.) for t in ts],
+                  "scan":[(t,100+t,(True,.8,.1),0.) for t in ts],
+                  "status":[(t,None,512+6,None) for t in ts]}
         with patch.object(cal.time, "monotonic", return_value=1.):
             self.assertFalse(m.snapshot(0)[1])
-            m.data["status"][4] = (.4,None,512+5)
+            m.data["status"][4] = (.4,None,512+5,None)
             with self.assertRaisesRegex(ValueError, "OBSTACLE"):
                 m.snapshot(0)
-            m.data["status"][4] = (.4,None,512+256)
+            m.data["status"][4] = (.4,None,512+256,None)
             self.assertTrue(m.snapshot(0)[1])
             m.data["odom"] = m.data["odom"][5:]
             with self.assertRaisesRegex(ValueError, "中断"):
@@ -122,8 +122,8 @@ class Calibration(unittest.TestCase):
                         endpoint_gid=[n, 1]) for n in range(counts[topic])]
         m.node = Obj(count_publishers=counts.get, get_publishers_info_by_topic=endpoints,
                      get_clock=lambda:Obj(now=lambda:Obj(nanoseconds=110000000000)))
-        m.data = {"odom":[(i/49,100+i/49,(0.,0.,0.)) for i in range(489)],
-                  "scan":[], "status":[(i/10,None,518) for i in range(100)]}
+        m.data = {"odom":[(i/49,100+i/49,(0.,0.,0.),0.) for i in range(489)],
+                  "scan":[], "status":[(i/10,None,518,None) for i in range(100)]}
         out = io.StringIO()
         with patch.object(cal.time, "monotonic", return_value=10.), patch.object(sys,"stdout",out):
             with self.assertRaisesRegex(ValueError, "/odom 发布者=2.*/scan 发布者=0"):
@@ -134,6 +134,45 @@ class Calibration(unittest.TestCase):
         for s in ("/odom publishers=2 frames=489 48.9 Hz", "/scan publishers=0 frames=0",
                   "/car/status publishers=1", "gid=0001", "gid=0101"):
             self.assertIn(s, out.getvalue())
+
+    def test_scan_callback_age(self):
+        handlers = {}
+        node = MagicMock()
+        node.create_subscription.side_effect = lambda cls, topic, cb, qos: handlers.update({topic: cb})
+        node.get_clock().now().nanoseconds = 100150000000
+        modules = {key: MagicMock() for key in ("nav_msgs.msg", "sensor_msgs.msg", "std_msgs.msg", "rclpy.qos")}
+        with patch.dict(sys.modules, modules):
+            monitor = cal.Monitor(node)
+        msg = Obj(header=Obj(frame_id="laser_frame", stamp=Obj(sec=100,nanosec=0)),
+                  ranges=[2.]*361, scan_time=.125)
+        with patch.object(cal.time, "monotonic", return_value=1.44):
+            handlers["/scan"](msg)
+        received, stamp, value, age = monitor.data["scan"][0]
+        self.assertEqual((received, stamp, value), (1.44, 100., (True, 2., .125)))
+        self.assertAlmostEqual(age, .15)
+
+    def test_scan_timing(self):
+        m = object.__new__(cal.Monitor)
+        m.lock = cal.threading.Lock()
+        m.topics = {"scan": "/scan"}
+        m.node = Obj(count_publishers=lambda k: 1,
+                     get_publishers_info_by_topic=lambda k: [Obj(node_namespace="/", node_name="s3_esp32",
+                                                                topic_type="LaserScan", endpoint_gid=[1])],
+                     get_clock=lambda: Obj(now=lambda: Obj(nanoseconds=102000000000)))
+        # Normal 150 ms frame age at callback, then no arrivals for 560 ms.
+        m.data = {"scan": [(t, 100+t-.15, (True,.8,.125),.15) for t in (.31, 1.315, 1.44)]}
+        out = io.StringIO()
+        with patch.object(cal.time, "monotonic", return_value=2.), patch.object(sys,"stdout",out):
+            with self.assertRaises(ValueError) as err:
+                m.snapshot(0, True)
+            for part in ("接收中断 1.005s", "时间戳前跳 1.005s", "末帧帧龄 0.710s"):
+                self.assertIn(part, str(err.exception))
+            self.assertNotIn("时钟差", str(err.exception))
+            self.assertNotIn("回退", str(err.exception))
+            self.assertIn("末帧接收时 0.150 s，之后等待 0.560 s", out.getvalue())
+            m.data["scan"] = [(1.7,101.6,(True,.8,.1),.1), (1.9,101.5,(False,.8,.1),.4)]
+            with self.assertRaisesRegex(ValueError, "周期异常 1 帧.*时间戳回退"):
+                m.snapshot(1.6)
 
     def test_scan_coverage(self):
         msg = Obj(header=Obj(frame_id="laser_frame"), ranges=[2.]*361,scan_time=.12)
