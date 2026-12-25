@@ -27,7 +27,7 @@ python3 host/calibrate.py wheels
 
 ## 2　静态链路检查
 
-保持现有 UDP 9999 Agent 运行。每个新终端先执行以下两行。
+保持现有 UDP 9999 Agent 运行。检查需要 NumPy，ROS 2 Humble 创建节点时就会加载它。请在未激活 ESP-IDF、Conda 或看板虚拟环境的新终端进入工程目录。先执行以下两行。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -35,11 +35,14 @@ export ROS_DOMAIN_ID=20
 ```
 
 ```bash
-python3 host/calibrate.py check
-python3 tools/check_scan.py
+/usr/bin/python3 -s -c 'import numpy, sys; print(sys.executable, numpy.__version__, numpy.__file__)' || sudo apt install python3-numpy
+/usr/bin/python3 -s host/calibrate.py check
+/usr/bin/python3 -s tools/check_scan.py
 ```
 
-第二条持续显示最近点和角度，用 Ctrl+C 结束。第一条只订阅 /odom、/scan、/car/status，检查 10 秒内的有效到达率、最大间隔、时钟、雷达覆盖和底盘漂移。静止时 TIMEOUT 可以是没有下发新速度。若某路无数据、存在多源、时钟为开机时间、保护触发或观测中断，请先排查，不进入行驶。会话在线也可能收不到有效 /odom 或 /scan。此车 /imu 用于编码器诊断，不参与真实姿态融合。
+若默认 python3 报缺少 numpy，而上面的系统 Python 能导入，说明两个环境的包搜索路径不同。可用 `python3 -c 'import sys; print(sys.executable)'` 核对默认解释器。无需向 ESP-IDF 环境安装 NumPy，也不用 sudo pip。纯离线的 wheels 和 report 不依赖 ROS 或 NumPy。
+
+check_scan.py 持续显示最近点和角度，用 Ctrl+C 结束。calibrate.py check 只订阅 /odom、/scan、/car/status，检查 10 秒内的有效到达率、最大间隔、时钟、雷达覆盖和底盘漂移。静止时 TIMEOUT 可以是没有下发新速度。若某路无数据、存在多源、时钟为开机时间、保护触发或观测中断，请先排查，不进入行驶。会话在线也可能收不到有效 /odom 或 /scan。此车 /imu 用于编码器诊断，不参与真实姿态融合。
 
 用平板在远于停车阈值的位置先标记正前，再标记正左，记录角度。正前约 0°、正左约 +90° 时安装偏航为 0°。若从前到左读数减少约 90°，在建图命令中增加 --reverse-scan。以方向纠正后的正前方读数取负作为安装偏航角。用墙面与 RViz 再核实一次。
 
@@ -52,7 +55,7 @@ python3 tools/check_scan.py
 .venv/bin/python stage3/final/web_bridge.py --live
 
 # 终端 B
-python3 host/calibrate.py measure tile01
+/usr/bin/python3 -s host/calibrate.py measure tile01
 ```
 
 校准终端不会发布 /cmd_vel。按提示输入方向，等 1 秒，再在看板用同方向短步点动、逐条确认。停车后等 1 秒按回车。小车保持原位，量好再录入。回车结束的是记录，**不能用来停车**。若动作被拦截、中途撞物或人为推车，放弃该次，可在实测输入时直接回车。每次录入前先确认里程计符号。

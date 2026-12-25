@@ -1,3 +1,4 @@
+import io
 import json
 import math
 from pathlib import Path
@@ -6,7 +7,7 @@ import tempfile
 import time
 from types import SimpleNamespace as Obj
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -30,6 +31,24 @@ def trials():
 
 
 class Calibration(unittest.TestCase):
+    def test_missing_numpy(self):
+        err = io.StringIO()
+        with patch.dict(sys.modules, {"numpy": None}), patch.object(sys, "stderr", err), \
+                patch.object(sys, "argv", ["calibrate.py", "check"]):
+            self.assertEqual(cal.main(), 2)
+        self.assertIn("python3-numpy", err.getvalue())
+        self.assertIn(sys.executable, err.getvalue())
+
+    def test_lazy_import_failure_during_node_creation(self):
+        ros = MagicMock()
+        ros.create_node.side_effect = ModuleNotFoundError("No module named 'numpy'", name="numpy")
+        err = io.StringIO()
+        with patch.dict(sys.modules, {"rclpy": ros}), patch.object(sys, "stderr", err), \
+                patch.object(sys, "argv", ["calibrate.py", "measure", "tile01"]):
+            self.assertEqual(cal.main(), 2)
+        ros.shutdown.assert_called_once()
+        self.assertIn("/usr/bin/python3 -s host/calibrate.py check", err.getvalue())
+
     def test_counts(self):
         self.assertEqual(cal.wheel_counts([0]*4,[0,5200,0,0],1),1040)
         for ticks in ([0,-5200,0,0], [5200,0,0,0], [10,5200,0,0]):

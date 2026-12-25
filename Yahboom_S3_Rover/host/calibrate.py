@@ -6,6 +6,7 @@ import math
 import os
 import re
 import statistics
+import sys
 import threading
 import time
 from collections import deque
@@ -75,7 +76,7 @@ def wheels():
         values.append(wheel_counts(first, last, i))
         first = last
         print(f"M{i+1} 每圈 {values[-1]:.1f} 计数")
-    print("四轮中位数", statistics.median(values), "，预设 1040。请先核对异常轮再改参数。")
+    print(f"四轮中位数 {statistics.median(values):.1f}，预设 1040。请先核对异常轮再改参数。")
 
 
 def evaluate(action, odom, actual):
@@ -263,10 +264,31 @@ def main():
     if args.mode == "report":
         return 0 if report(folder) else 1
     os.environ.setdefault("ROS_DOMAIN_ID", "20")
-    import rclpy
-    rclpy.init(args=[])
-    node = rclpy.create_node("rover_measure")
-    monitor = Monitor(node)
+    # Keep wheels/report usable without ROS. Humble imports NumPy lazily in create_node.
+    node = None
+    initialized = False
+    try:
+        import numpy
+        import rclpy
+        rclpy.init(args=[])
+        initialized = True
+        node = rclpy.create_node("rover_measure")
+        monitor = Monitor(node)
+    except ImportError as exc:
+        if node is not None:
+            node.destroy_node()
+        if initialized and rclpy.ok():
+            rclpy.shutdown()
+        print(f"校准环境加载失败，当前解释器 {sys.executable}，{exc}", file=sys.stderr)
+        if exc.name == "numpy" or (exc.name or "").startswith("numpy."):
+            print("先尝试使用系统 Python。若系统 Python 也缺少 NumPy，执行 sudo apt install python3-numpy。",
+                  file=sys.stderr)
+        print("在新的 Ubuntu 终端进入本工程，执行以下命令。", file=sys.stderr)
+        print("source /opt/ros/humble/setup.bash\n"
+              "export ROS_DOMAIN_ID=20\n"
+              "/usr/bin/python3 -s host/calibrate.py check", file=sys.stderr)
+        return 2
+    print(f"Python {sys.executable}，NumPy {numpy.__version__}，ROS 域 {os.environ['ROS_DOMAIN_ID']}")
     worker = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
     worker.start()
     try:
