@@ -84,6 +84,45 @@ class Calibration(unittest.TestCase):
             with self.assertRaises(ValueError):
                 map_tf.load_scales(p/"scales.json")
 
+    def test_compare_one_direction_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, mm in (("tile", 400), ("mat", 320)):
+                folder = root / name
+                folder.mkdir()
+                for shift in (-2, 0, 2):
+                    cal.record_trial(folder, "y-", [0,-400,0], [-7,-mm+shift,-1])
+            out = io.StringIO()
+            with patch.object(cal,"DATA",root), patch.object(sys,"stdout",out), \
+                    patch.object(sys,"argv",["calibrate.py","compare","tile","mat"]):
+                self.assertEqual(cal.main(), 0)
+            self.assertIn("右移 1.0000 → 0.8000 相对变化 -20.0%", out.getvalue())
+            self.assertFalse(list(root.rglob("scales.json")))
+            rows = cal.read_runs(root/"tile")
+            self.assertIn("前偏中位 -7.0 mm", cal.drift_summary("y-", rows))
+            self.assertIn("左转中位 -1.0°", cal.drift_summary("y-", rows))
+            cal.record_trial(root/"mat", "y-", [0,-400,0], [0,-405,0])
+            with patch("builtins.print"):
+                self.assertFalse(cal.compare(root/"tile",root/"mat"))
+
+    def test_outliers_not_used_for_mapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for row in trials():
+                cal.record_trial(folder, row["action"], row["odom"], row["actual"])
+            for data in ([400,85,1], [math.nan,0,0]):
+                with self.assertRaises(ValueError):
+                    cal.record_trial(folder,"x+",[400,0,0],data)
+            self.assertEqual(len(cal.read_runs(folder)),18)
+            bad = cal.read_runs(folder,"rejected.jsonl")
+            self.assertEqual(len(bad),1)
+            self.assertEqual(bad[0]["actual"],[400,85,1])
+            self.assertIn("串轴",bad[0]["reason"])
+            with patch("builtins.print"):
+                self.assertTrue(cal.report(folder))
+            self.assertEqual(map_tf.load_scales(folder/"scales.json"),[1.02,.8,.95])
+            self.assertIn("5.0/5.0 mm",cal.drift_summary("w+",[dict(action="w+",actual=[3,4,45])]))
+
     def test_body_frame_integration(self):
         pose = (0,0,math.pi/2)
         out = map_tf.integrate(pose, (0,0,0), (0,1,0), (1,.8,.9))

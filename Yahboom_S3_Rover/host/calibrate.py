@@ -76,7 +76,7 @@ def wheels():
         values.append(wheel_counts(first, last, i))
         first = last
         print(f"M{i+1} 每圈 {values[-1]:.1f} 计数")
-    print(f"四轮中位数 {statistics.median(values):.1f}，预设 1040。请先核对异常轮再改参数。")
+    print(f"四轮中位数 {statistics.median(values):.1f}，预设 1040。仅记录，地面对比期间请保持固件参数一致。")
 
 
 def evaluate(action, odom, actual):
@@ -96,6 +96,19 @@ def evaluate(action, odom, actual):
     return actual[idx] / odom[idx]
 
 
+def direction_issues(key, values):
+    issues = []
+    if len(values) < 3:
+        issues.append(f"{key} 缺 {3-len(values)} 次")
+    if values:
+        center = statistics.median(values)
+        if max(values) - min(values) > .1 * center:
+            issues.append(key + " 极差超过中位数的 10%")
+        if not .6 <= center <= 1.4:
+            issues.append(key + " 比例异常，先复核机械参数")
+    return issues
+
+
 def summarize(rows):
     groups = {a: [] for a in ACTIONS}
     for row in rows:
@@ -105,14 +118,7 @@ def summarize(rows):
         groups[a].append(evaluate(a, row["odom"], row["actual"]))
     scales, issues = [], []
     for key, values in groups.items():
-        if len(values) < 3:
-            issues.append(f"{key} 缺 {3-len(values)} 次")
-        if values:
-            center = statistics.median(values)
-            if max(values) - min(values) > .1 * center:
-                issues.append(key + " 极差超过中位数的 10%")
-            if not .6 <= center <= 1.4:
-                issues.append(key + " 比例异常，先复核机械参数")
+        issues.extend(direction_issues(key, values))
     for axis in AXES:
         pair = [statistics.median(groups[k]) for k in (axis+"+", axis+"-") if groups[k]]
         scales.append(statistics.mean(pair) if pair else None)
@@ -121,15 +127,77 @@ def summarize(rows):
     return groups, scales, issues
 
 
+def read_runs(folder, name="runs.jsonl"):
+    path = folder / name
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def record_trial(folder, key, observed, actual):
+    row = dict(time=time.time(), action=key, odom=observed, actual=actual)
+    try:
+        row["ratio"] = evaluate(key, observed, actual)
+    except ValueError as exc:
+        # Retain measured outliers separately. Never feed them to map_tf.
+        if all(math.isfinite(v) for v in (*observed, *actual)):
+            row["reason"] = str(exc)
+            with (folder / "rejected.jsonl").open("a", encoding="utf8") as f:
+                f.write(json.dumps(row, ensure_ascii=False)+"\n")
+        raise
+    with (folder / "runs.jsonl").open("a", encoding="utf8") as f:
+        f.write(json.dumps(row)+"\n")
+    return row["ratio"]
+
+
+def drift_summary(key, rows):
+    actual = [r["actual"] for r in rows if r["action"] == key]
+    if key[0] == "w":
+        shifts = [math.hypot(x,y) for x,y,_ in actual]
+        return f"中心漂移中位/最大 {statistics.median(shifts):.1f}/{max(shifts):.1f} mm"
+    axis = 1 if key[0] == "x" else 0
+    label = "左偏" if axis else "前偏"
+    cross = [p[axis] for p in actual]
+    yaw = [p[2] for p in actual]
+    return (f"{label}中位 {statistics.median(cross):+.1f} mm "
+            f"左转中位 {statistics.median(yaw):+.1f}° "
+            f"最大绝对偏移 {max(map(abs,cross)):.1f} mm / {max(map(abs,yaw)):.1f}°")
+
+
+def compare(reference, target):
+    # Compare the same direction only. Do not create or update a TF profile.
+    base, other = [summarize(read_runs(p))[0] for p in (reference, target)]
+    print(f"基准 {reference.name} → 待测 {target.name}。同方向实测/里程计的中位数，负变化表示同等轮算行程下实测更小。")
+    compared = False
+    for key, label in ACTIONS.items():
+        a, b = base[key], other[key]
+        if not a and not b:
+            continue
+        reasons = [f"{p.name} {issue}" for p, v in ((reference,a),(target,b))
+                   for issue in direction_issues(key,v)]
+        if reasons:
+            print(label, "暂不比较，" + "，".join(reasons))
+            continue
+        x, y = statistics.median(a), statistics.median(b)
+        print(f"{label} {x:.4f} → {y:.4f} 相对变化 {(y/x-1)*100:+.1f}% "
+              f"有效样本 {len(a)}/{len(b)}")
+        compared = True
+    for p in (reference, target):
+        print(p.name, "未纳入的实测记录", len(read_runs(p, "rejected.jsonl")), "次")
+    if not compared:
+        print("没有可比较的方向。请核对地面标签，每个待比方向在两组中各测至少 3 次。")
+    return compared
+
+
 def report(folder):
-    samples = folder / "runs.jsonl"
-    rows = [json.loads(line) for line in samples.read_text().splitlines()] if samples.exists() else []
+    rows = read_runs(folder)
+    rejected = read_runs(folder, "rejected.jsonl")
+    print(f"地面 {folder.name}，已采纳 {len(rows)} 次，另存未采纳实测 {len(rejected)} 次")
     groups, scales, issues = summarize(rows)
     for key, values in groups.items():
         extra = ""
         if values:
             r = statistics.median(values)
-            extra = f" 实测/里程计={r:.4f} 等效损失={(1-r)*100:+.1f}%"
+            extra = (f" 实测/里程计={r:.4f} 等效损失={(1-r)*100:+.1f}% "
+                     f"比例极差={max(values)-min(values):.4f} " + drift_summary(key, rows))
         print(key, ACTIONS[key], len(values), "次", extra)
     profile = folder / "scales.json"
     if issues:
@@ -279,10 +347,7 @@ def measure(monitor, folder):
             actual = list(map(float, input("实测 前移mm 左移mm 左转度，反向写负数，空格分隔 > ").split()))
             if len(actual) != 3:
                 raise ValueError("需要三个数")
-            ratio = evaluate(key, observed, actual)
-            row = dict(time=time.time(), action=key, odom=observed, actual=actual, ratio=ratio)
-            with (folder / "runs.jsonl").open("a", encoding="utf8") as f:
-                f.write(json.dumps(row)+"\n")
+            ratio = record_trial(folder, key, observed, actual)
             print(f"本次等效损失 {(1-ratio)*100:+.1f}%")
             report(folder)
         except ValueError as e:
@@ -291,9 +356,18 @@ def measure(monitor, folder):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=("wheels", "check", "measure", "report"))
+    ap.add_argument("mode", choices=("wheels", "check", "measure", "report", "compare"))
     ap.add_argument("floor", nargs="?", help="本轮地面和配置标签，例如 tile01")
+    ap.add_argument("target", nargs="?", help="compare 的第二个地面标签")
     args = ap.parse_args()
+    if args.mode == "compare":
+        if not all(re.fullmatch(r"[\w-]{1,48}", v or "") for v in (args.floor, args.target)):
+            ap.error("示例：compare tile01 carpet01，请使用两个合法的地面标签")
+        if args.floor == args.target:
+            ap.error("请选择两个不同的地面标签")
+        return 0 if compare(DATA / args.floor, DATA / args.target) else 1
+    if args.target is not None:
+        ap.error("只有 compare 需要第二个地面标签")
     if args.mode == "wheels":
         try:
             wheels()
