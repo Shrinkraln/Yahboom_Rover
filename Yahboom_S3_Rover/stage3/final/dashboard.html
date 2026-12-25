@@ -184,6 +184,25 @@ footer b{font-weight:500}
 #feedback,.hcard .m.bad{color:var(--fail)}
 #review{color:var(--ok);border-color:var(--ok);font-weight:700}
 #cancel{margin-left:auto;color:var(--stem)}
+#jog h2{margin-bottom:9px}
+#jog h2 label{margin-left:auto;letter-spacing:0;font-weight:400}
+#stepMs{font:12px var(--mono);color:var(--text);background:var(--panel2);padding:3px 5px;border:1px solid var(--line);border-radius:5px}
+#pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;align-items:center}
+#pad button,#jogReview button{font:600 12px var(--sans);background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;cursor:pointer;min-height:34px}
+#pad button{display:flex;align-items:center;justify-content:center;gap:7px}
+#pad i{font:18px/1 system-ui;color:var(--mid)}
+#pad button:enabled:hover,#pad button[aria-pressed=true]{border-color:var(--mid);background:color-mix(in srgb,var(--mid) 12%,var(--panel2))}
+#pad button:disabled,#jogReview button:disabled{opacity:.45;cursor:not-allowed}
+#pad #jogStop{color:var(--fail);border-color:var(--fail);background:color-mix(in srgb,var(--fail) 10%,var(--panel))}
+#pad #jogStop i{font-size:13px;color:inherit}
+#pad small{color:var(--muted);font:11px var(--mono);text-align:center}
+#jogHint{font-size:11px;color:var(--muted);min-height:18px;margin-top:7px;text-align:center}
+#jogHint.blocked{color:var(--fail)}
+#jogReview .chips{flex-wrap:nowrap;margin-top:6px}
+#jogReview #review{flex:1;color:var(--ok);border-color:var(--ok);padding:2px}
+#jogReview #review:hover{background:color-mix(in srgb,var(--ok) 12%,var(--panel))}
+#banner{pointer-events:none}
+@media(pointer:coarse){#pad button,#jogReview button{min-height:44px}}
 .hcard{min-width:0}
 #hMid,#hStem{white-space:pre-line}
 #gateLog>div{flex:none}
@@ -232,8 +251,28 @@ footer b{font-weight:500}
 <div class="wrap">
   <!-- 左列：指令 + 卡片流 -->
   <div class="col">
+    <section class="panel" id="jog" aria-label="底盘点动">
+      <h2>底盘点动<label>单步时长
+        <select id="stepMs" disabled>
+          <option value="200">200 ms</option><option value="500" selected>500 ms</option><option value="1000">1000 ms</option>
+        </select>
+      </label></h2>
+      <div id="pad">
+        <button data-dir="ccw" disabled><i aria-hidden="true">↶</i>左转</button>
+        <button data-dir="forward" disabled><i aria-hidden="true">↑</i>前进</button>
+        <button data-dir="cw" disabled><i aria-hidden="true">↷</i>右转</button>
+        <button data-dir="left" disabled><i aria-hidden="true">←</i>左移</button>
+        <button id="jogStop" disabled><i aria-hidden="true">■</i>停车</button>
+        <button data-dir="right" disabled><i aria-hidden="true">→</i>右移</button>
+        <small>0.08 m/s</small>
+        <button data-dir="back" disabled><i aria-hidden="true">↓</i>后退</button>
+        <small>0.30 rad/s</small>
+      </div>
+      <div id="jogHint" role="status">等待桥接服务连接</div>
+      <div id="jogReview"></div>
+    </section>
     <div class="panel">
-      <h2>指令入口<span class="tag">红线：仅此自然语言输入 · 零遥控</span></h2>
+      <h2>指令入口<span class="tag">自然语言</span></h2>
       <textarea id="instr" maxlength="300" placeholder="例如：依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么"></textarea>
       <div class="chips">
         <button data-q="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">巡检</button>

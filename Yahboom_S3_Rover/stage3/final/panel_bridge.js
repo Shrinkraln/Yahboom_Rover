@@ -46,15 +46,58 @@ const words={forward:"前进",back:"后退",left:"左移",right:"右移",ccw:"�
 const states={DISABLED:"PWM 未使能",NO_LINK:"遥测断开",NO_SCAN:"等待雷达",BLIND:"扫描覆盖不足",
   OBSTACLE:"近障停车",TIMEOUT:"等待指令",INVALID:"指令无效",NEED_ZERO:"等待零速",RUN_LIMIT:"连续运行超时",
   ESTOP:"急停锁定",FEEDBACK:"轮速反馈异常锁定",OVERRUN:"控制超时",STALE:"状态过期",READY:"就绪"};
+const directions=Array.from(document.querySelectorAll("#pad [data-dir]"));
+let jogChoice="",jogBusy=false;
+function jogBlock(){
+  if(!socket?.connected || !car || Date.now()-lastStatus>1200)return "等待桥接服务连接";
+  if(car.mode==="agent")return "由外部 Agent 控制";
+  if(car.local_estop || estopArmed)return "急停处理中或已锁定";
+  if(!car.live)return "";
+  if(!Number.isFinite(car.age) || car.age>.45)return "等待新的 /car/status";
+  if(!["READY","TIMEOUT","NEED_ZERO","RUN_LIMIT"].includes(car.reason))
+    return states[car.reason] || "主控未就绪";
+  if(!car.matched)return "请检查 /cmd_vel 发布和订阅数量";
+  if(car.active)return "正在运动，请先停车";
+  return "";
+}
+function renderJog(){
+  $("jog").hidden=car?.mode==="agent";
+  const block=jogBlock();
+  if(block && jogChoice)clearReview();
+  $("stepMs").disabled=!!block || jogBusy;
+  $("jogStop").disabled=!socket?.connected;
+  for(const b of directions){
+    b.disabled=!!block || jogBusy || (car?.four===false && ["left","right"].includes(b.dataset.dir));
+    b.setAttribute("aria-pressed",String(jogChoice===b.dataset.dir));
+  }
+  const hint=$("jogHint");
+  hint.classList.toggle("blocked",!!block);
+  const note=block || (jogBusy?"正在执行单步，可随时停车":jogChoice?"请在 10 秒内确认，停车键立即发零速":
+    (car.live?"实车":"模拟")+" · 选择方向后确认，Esc 停车");
+  if(hint.textContent!==note)hint.textContent=note;
+}
+for(const b of directions)b.onclick=()=>{
+  if(b.disabled || jogBusy || jogBlock())return;
+  clearReview();
+  $("feedback").textContent="";
+  socket.emit("manual_step",{direction:words[b.dataset.dir],ms:Number($("stepMs").value)});
+};
+$("stepMs").onchange=()=>{if(jogChoice)cancelMotion();};
+$("jogStop").onclick=cancelMotion;
 function clearReview(){
   clearTimeout(reviewTimer);
   reviewToken=null;
+  jogChoice="";
   $("reviewRow")?.remove();
 }
 function showReview(m){
   clearReview();
   if(!socket?.connected || !car || car.local_estop || car.live!==m.live || routeMode==="agent")return;
   if(car.live && car.age>.45){$("feedback").textContent="主控状态过期，无法确认。";return;}
+  if(m.manual){
+    if(jogBlock() || m.plan.ms!==Number($("stepMs").value))return;
+    jogChoice=m.plan.action;
+  }
   const p=m.plan;
   reviewToken=m.token;
   const b=document.createElement("button");
@@ -63,7 +106,10 @@ function showReview(m){
   b.onclick=()=>{
     const token=reviewToken;
     clearReview();
-    if(token && socket?.connected && Date.now()-lastStatus<1200)socket.emit("confirm_motion",{token});
+    if(!token || !socket?.connected || Date.now()-lastStatus>=1200 || (m.manual && jogBlock()))return;
+    jogBusy=true;
+    renderJog();
+    socket.emit("confirm_motion",{token},()=>{jogBusy=false;renderJog();});
   };
   const no=document.createElement("button");
   no.textContent="取消";
@@ -71,8 +117,10 @@ function showReview(m){
   const row=document.createElement("div");
   row.id="reviewRow";row.className="chips";row.append(b,no);
   const latest=cardsEl.querySelector(".audit.ok .bd");
-  if(latest)latest.append(row);else card("audit ok","待确认","warn",[row]);
+  if(m.manual){$("jogReview").append(row);renderJog();}
+  else if(latest)latest.append(row);else card("audit ok","待确认","warn",[row]);
   cardsEl.scrollTop=0;
+  row.scrollIntoView({block:"nearest"});
   reviewTimer=setTimeout(()=>{clearReview();$("feedback").textContent="提案已过期，请重新发送。";},10000);
 }
 function cancelMotion(){
@@ -88,6 +136,7 @@ document.addEventListener("keydown",e=>{
   }
 });
 function renderCar(){
+  renderJog();
   const stale=!socket?.connected || !car || Date.now()-lastStatus>1200;
   const missing=stale || !Number.isFinite(car?.age) || car.age>.45;
   const dry=car&&!car.live;
@@ -145,7 +194,7 @@ function startConnect(ioCtor, target){
   socket.on("disconnect", () => {
     disarmEstop();
     clearReview();$("send").disabled=true;
-    lastStatus=0;renderCar();
+    lastStatus=0;jogBusy=false;renderCar();
     connChip.textContent = "连接断开（页面仍在 · 数据冻结）";
     connChip.classList.add("bad");
   });

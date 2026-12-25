@@ -21,6 +21,51 @@ class Routes(unittest.TestCase):
     def proposal(self):
         self.client.emit('nl_instruction',dict(text='左移 150 毫秒'))
         return next(x["args"][0] for x in self.client.get_received() if x["name"]=="proposal")
+    def step(self,direction,ms=200):
+        self.client.emit("manual_step",dict(direction=direction,ms=ms))
+        return next(x["args"][0] for x in self.client.get_received() if x["name"]=="proposal")
+
+    def test_manual_directions(self):
+        w.mode="sim-cloud"
+        def unexpected(text):
+            raise AssertionError("Manual controls must stay local")
+        w.adapter.core.planner=unexpected
+        for name,action,vector in (("前进","forward",(.08,0,0)),("后退","back",(-.08,0,0)),
+                                   ("左移","left",(0,.08,0)),("右移","right",(0,-.08,0)),
+                                   ("左转","ccw",(0,0,.30)),("右转","cw",(0,0,-.30))):
+            p=self.step(name)
+            self.assertTrue(p["manual"])
+            self.assertEqual(p["plan"]["action"],action)
+            self.assertEqual(tuple(p["twist"]),vector)
+            self.assertFalse(any(map(any,w.adapter.bus.frames)))
+        self.client.emit("confirm_motion",dict(token=p["token"]))
+        self.assertIn(vector,w.adapter.bus.frames)
+        self.assertFalse(any(w.adapter.bus.frames[-1]))
+
+    def test_manual_validation(self):
+        for bad in [None,dict(direction="巡检",ms=500),dict(direction="前进",ms=200.),
+                    dict(direction="右移",ms=1500),dict(direction="前进",ms=200,speed=.18)]:
+            self.client.emit("manual_step",bad)
+            self.assertIsNone(w.adapter.core.pending)
+        w.mode="agent"
+        self.client.emit("manual_step",dict(direction="前进",ms=500))
+        self.assertIsNone(w.adapter.core.pending)
+        self.assertFalse(w.adapter.bus.frames)
+
+    def test_manual_stop_and_interlocks(self):
+        p=self.step("左转",1000)
+        self.client.emit("cancel_motion",{})
+        self.client.emit("confirm_motion",dict(token=p["token"]))
+        self.assertFalse(any(map(any,w.adapter.bus.frames)))
+        for fault in (dict(reason="OBSTACLE"),dict(age=.5),dict(matched=False),dict(four=False)):
+            p=self.step("左移",500)
+            state=dict(reason="READY",age=0,matched=True,four=True,active=False)
+            state.update(fault)
+            w.adapter.bus.state=lambda:state
+            self.client.emit("confirm_motion",dict(token=p["token"]))
+            self.assertFalse(any(map(any,w.adapter.bus.frames)))
+            self.assertIsNone(w.adapter.core.pending)
+
     def test_confirm_and_expire(self):
         p=self.proposal()
         self.assertFalse(any(map(any,w.adapter.bus.frames)))

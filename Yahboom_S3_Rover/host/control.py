@@ -107,7 +107,7 @@ class Controller:
             self.bus.send(ZERO)
         return {"result":"急停请求已发出" if latch else "零速度已发出","live":self.bus.live}
 
-    def propose(self,text):
+    def propose(self,text,*,manual=False):
         if type(text)!=str or not 0<len(text.strip())<=300:
             raise ValueError("指令长度须为 1～300 字")
         text=text.strip()
@@ -121,7 +121,7 @@ class Controller:
             self.stop()
             version=self.generation
             start=self.clock()
-        p=validate(self.planner(text))
+        p=validate(offline(text) if manual else self.planner(text))
         with self.lock:
             if version!=self.generation or self.clock()-start>10:
                 raise ValueError("提案已取消或超时")

@@ -498,7 +498,7 @@ class DashboardControl:
         event("estop" if latch else "stop",note=result["result"])
         return result
 
-    def propose(self,text):
+    def propose(self,text,*,manual=False):
         if not isinstance(text,str) or not 0<len(text.strip())<=300:
             raise ValueError("请输入 1～300 字的单步指令")
         text=text.strip()
@@ -507,7 +507,7 @@ class DashboardControl:
         socketio.emit("clear_proposal")
         event("instruction",text=text)
         try:
-            data=self.core.propose(text)
+            data=self.core.propose(text,manual=manual)
         except Exception as e:
             reason=public_error(e)
             event("plan",tool_calls=[],loop=1)
@@ -558,7 +558,6 @@ def on_disconnect(reason=None):
 
 @socketio.on("nl_instruction")
 def on_nl_instruction(data):
-    global web_owner
     sid=request.sid
     text=data.get("text") if isinstance(data,dict) else None
     if not isinstance(text,str) or not 0<len(text.strip())<=300:
@@ -570,13 +569,30 @@ def on_nl_instruction(data):
         event("instruction",text=text)
         pub_instruction.publish(String(data=text))
         return
+    submit_step(sid,text,False)
+
+@socketio.on("manual_step")
+def manual_step(data):
+    # This endpoint creates a proposal only. The server chooses both speeds.
+    if mode=="agent" or not adapter:
+        socketio.emit("notice",{"text":"外部 Agent 模式不提供底盘点动"},to=request.sid)
+        return
+    if (type(data)!=dict or set(data)!={"direction","ms"} or
+            data["direction"] not in ("前进","后退","左移","右移","左转","右转") or
+            type(data["ms"])!=int or data["ms"] not in (200,500,1000)):
+        socketio.emit("notice",{"text":"无效的点动方向或时长"},to=request.sid)
+        return
+    submit_step(request.sid,f'{data["direction"]} {data["ms"]} 毫秒',True)
+
+def submit_step(sid,text,manual):
+    global web_owner
     with web_lock:
         web_owner=sid
     try:
-        proposal=adapter.propose(text)
+        proposal=adapter.propose(text,manual=manual)
         with web_lock:
             if web_owner==sid and "token" in proposal:
-                socketio.emit("proposal",proposal,to=sid)
+                socketio.emit("proposal",dict(proposal,manual=manual),to=sid)
     except Exception as e:
         socketio.emit("notice",{"text":public_error(e)},to=sid)
 
