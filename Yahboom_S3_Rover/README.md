@@ -58,6 +58,8 @@ idf.py -p /dev/ttyUSB0 flash monitor
 
 ## 3　接通 ROS 2 和相机
 
+手机热点直连 Ubuntu 请看 [Lab5 相机接入与验帧](docs/CAMERA_LAB5.md)。现有看板可直接显示相机 JPEG。运行 `python3 host/wifi_cam_bridge.py --check` 只验帧，去掉 `--check` 后为检测和建图提供 `/image_raw`、`/camera_info`。
+
 在上位机新终端加载 ROS 2 Humble 和已安装的 micro_ros_agent。原生 Ubuntu 可直接用以下命令。每个新 ROS 终端都设同一个域。
 
 ```bash

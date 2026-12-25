@@ -10,11 +10,12 @@
 路由:
   /          实时画面页面
   /stream    MJPEG 流
-  /snapshot  最新一帧 JPEG
+  /snapshot 和 /snapshot.jpg  最新一帧 JPEG
   /stats     JSON 统计
 """
 import argparse
 import json
+import os
 import select
 import socket
 import threading
@@ -28,7 +29,8 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import CompressedImage
 
-TOPIC = '/espRos/esp32camera'
+os.environ.setdefault('ROS_DOMAIN_ID', '20')
+TOPIC = os.getenv('JPEG_TOPIC', '/espRos/esp32camera')
 
 
 class State:
@@ -41,6 +43,7 @@ class State:
         self.bad_frames = 0       # 解码失败丢弃的帧
         self.t0 = time.time()
         self.last_ts = 0.0
+        self.width = self.height = 0
         self.sizes = []
         self.clients = 0          # 当前 /stream 连接数（浏览器关闭后应及时回落 0）
 
@@ -59,7 +62,10 @@ class CamNode(Node):
 
     def cb(self, msg):
         raw = np.frombuffer(bytes(msg.data), dtype=np.uint8)
-        img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+        try:
+            img = cv2.imdecode(raw, cv2.IMREAD_COLOR) if raw.size else None
+        except cv2.error:
+            img = None
         with STATE.lock:
             STATE.raw_frames += 1
             if img is None:
@@ -71,6 +77,7 @@ class CamNode(Node):
             if not ok:
                 STATE.bad_frames += 1
                 return
+            STATE.height, STATE.width = img.shape[:2]
             STATE.jpeg = buf.tobytes()
             STATE.seq += 1
             STATE.last_ts = time.time()
@@ -148,17 +155,19 @@ class Handler(BaseHTTPRequestHandler):
                     'good': STATE.seq,
                     'bad': STATE.bad_frames,
                     'last_age_s': (time.time() - STATE.last_ts) if STATE.last_ts else 999.0,
-                    'width': 320, 'height': 240,
+                    'width': STATE.width, 'height': STATE.height,
                     'avg_kb': round(sum(STATE.sizes) / len(STATE.sizes) / 1024, 1) if STATE.sizes else 0,
                     'clients': STATE.clients,
                 }
             self._send(200, 'application/json',
                        json.dumps(s).encode('utf-8'))
-        elif path == '/snapshot':
+        elif path in ('/snapshot', '/snapshot.jpg'):
             with STATE.lock:
                 jpeg = STATE.jpeg
+                if path == '/snapshot.jpg' and time.time() - STATE.last_ts > 2:
+                    jpeg = None
             if jpeg is None:
-                self._send(503, 'text/plain', b'no frame yet')
+                self._send(503, 'text/plain', b'no fresh camera frame')
             else:
                 self._send(200, 'image/jpeg', jpeg)
         elif path == '/stream':
