@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 
-from calibrate import delta, pose, stamp, summarize, wrap
+from calibrate import check_scan_cdr, delta, pose, stamp, summarize, wrap
 from arena import anchor, add_scan_direction, reverse_x3
 
 
@@ -129,6 +129,28 @@ class OdomStream:
         return True, self.note
 
 
+class CheckedScan:
+    """Reject malformed rover frames before passing sequence lengths to ROS."""
+
+    def __init__(self, decode, message_type, on_scan, warn):
+        self.decode = decode
+        self.message_type = message_type
+        self.on_scan = on_scan
+        self.warn = warn
+        self.dropped = 0
+
+    def __call__(self, data):
+        try:
+            check_scan_cdr(data)
+            msg = self.decode(data, self.message_type)
+        except (ValueError, RuntimeError, OverflowError) as exc:
+            self.dropped += 1
+            self.warn("scan_cdr", f"丢弃 /scan 坏帧，累计 {self.dropped}，{len(data)} B，{exc}")
+            return
+        # Application / publication errors must not be disguised as wire errors.
+        self.on_scan(msg)
+
+
 def orient_scan(msg, reverse=True):
     if reverse_x3(msg, reverse):
         msg.ranges = msg.ranges[::-1]
@@ -157,6 +179,7 @@ def main():
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from rclpy.time import Time
+    from rclpy.serialization import deserialize_message
     from std_srvs.srv import Trigger
     from nav_msgs.msg import Odometry
     from sensor_msgs.msg import LaserScan
@@ -281,7 +304,8 @@ def main():
         poses.publish(m)
 
     node.create_subscription(Odometry, "/odom", odometry, qos_profile_sensor_data)
-    node.create_subscription(LaserScan, "/scan", laser, qos_profile_sensor_data)
+    checked = CheckedScan(deserialize_message, LaserScan, laser, warn)
+    node.create_subscription(LaserScan, "/scan", checked, qos_profile_sensor_data, raw=True)
     node.create_timer(.1, show_pose)
     print("TF 和雷达转发已启动，系数", scales, "雷达安装位姿", args.laser, flush=True)
     try:

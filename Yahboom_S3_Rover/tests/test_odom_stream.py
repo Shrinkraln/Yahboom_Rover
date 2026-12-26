@@ -7,8 +7,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from map_tf import OdomStream
+from map_tf import CheckedScan, OdomStream
 from check_mapping_link import Detail, Stats, scan_layout
+from unittest.mock import Mock
 
 
 ZERO = (0., 0., 0.)
@@ -126,6 +127,43 @@ class LinkDetailTests(unittest.TestCase):
             self.assertEqual(scan_layout(packet[:-4])[0], "missing_intensities_length")
             self.assertEqual(scan_layout(packet[:-4]+b"\xff"*4)[0], "short_intensities")
         self.assertEqual(scan_layout(self.packet(frame=b"other\0"))[0], "other_layout")
+
+    def test_bad_intensity_length_does_not_reach_decoder(self):
+        decode, forward, warn = Mock(), Mock(), Mock()
+        checked = CheckedScan(decode, object, forward, warn)
+        good = self.packet()
+        bad = good[:-4] + struct.pack("<I", 361)
+        self.assertEqual(len(bad), 1508)
+        checked(bad)
+        decode.assert_not_called()
+        forward.assert_not_called()
+        self.assertEqual(checked.dropped, 1)
+        self.assertIn("intensities", warn.call_args.args[1])
+        checked(good)
+        decode.assert_called_once_with(good, object)
+        forward.assert_called_once_with(decode.return_value)
+
+    def test_bad_ranges_and_decoder_failure_leave_next_scan_usable(self):
+        decode = Mock(side_effect=[RuntimeError("CDR"), "good"])
+        forward = Mock()
+        checked = CheckedScan(decode, object, forward, Mock())
+        good = self.packet(">")
+        checked(good[:1400])
+        checked(good)
+        checked(good)
+        self.assertEqual(checked.dropped, 2)
+        forward.assert_called_once_with("good")
+
+    def test_malformed_stamp_correlated_with_typed_subscription(self):
+        for order in "<>":
+            d = Detail()
+            bad = self.packet(order)[:-4] + struct.pack(order+"I", 123)
+            d.raw(bad, .3)
+            self.assertIn("ranges=361 @byte56", d.examples[0])
+            self.assertIn("intensities=123 @byte1504 remaining=0B", d.examples[0])
+            self.assertEqual(d.bad_stamps - d.stamps["/scan"], {5000000007})
+            d.stamps["/scan"].add(5000000007)
+            self.assertFalse(d.bad_stamps - d.stamps["/scan"])
 
     def test_unknown_or_incomplete(self):
         packet = self.packet()
