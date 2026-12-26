@@ -141,6 +141,13 @@ class Controller:
                 raise ValueError("提案过期")
             self.generation+=1
             version=self.generation
+        return self._execute_plan(p,version)
+
+    def _send_motion(self,v):
+        self.bus.send(v)
+
+    def _execute_plan(self,p,version):
+        """Run one bounded pulse under the existing cancellation generation."""
         sent=0
         try:
             start=self.clock()
@@ -173,7 +180,7 @@ class Controller:
                             raise ValueError("MCU 停车 "+s["reason"])
                         if now-active_at>=p.ms/1000:
                             break
-                        self.bus.send(p.vector())
+                        self._send_motion(p.vector())
                         sent+=1
                 time.sleep(.05 if active_at is None else max(0,min(.05,active_at+p.ms/1000-self.clock())))
         finally:
