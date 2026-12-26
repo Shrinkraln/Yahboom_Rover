@@ -1,5 +1,8 @@
 #include "rover.h"
 #include <math.h>
+#include <stdio.h>
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -124,13 +127,34 @@ static void motion_task(void *arg)
         ESP_ERROR_CHECK(esp_task_wdt_reset());
     }
 }
+// Diagnostics only. No new ROS publisher, no command input and no socket in drive.
+// Send unicast to the configured Agent PC. A dropped packet is retried on the
+// next periodic report. Only wheel_diag_task owns this socket.
+static void wheel_log_udp(const char *line)
+{
+    static int fd=-1;
+    struct sockaddr_in dst={.sin_family=AF_INET,.sin_port=htons(10001)};
+    if (inet_pton(AF_INET,CONFIG_MICRO_ROS_AGENT_IP,&dst.sin_addr)!=1) return;
+    taskENTER_CRITICAL(&lock);
+    bool online=wifi;
+    taskEXIT_CRITICAL(&lock);
+    if (!online) return;
+    if (fd<0) fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    if (fd<0) return;
+    if (sendto(fd,line,strlen(line),MSG_DONTWAIT,(struct sockaddr *)&dst,sizeof(dst))<0) {
+        close(fd);
+        fd=-1;
+    }
+}
+
 // Sample the published snapshot from a lower-priority task. Never print in the servo loop.
 static void wheel_diag_task(void *arg)
 {
     static const char *const names[]={"READY","DISABLED","NO_LINK","NO_SCAN","BLIND",
         "OBSTACLE","TIMEOUT","INVALID","NEED_ZERO","RUN_LIMIT","ESTOP","FEEDBACK","OVERRUN"};
     State prev={0};
-    int64_t next_report=0;
+    int64_t next_report=0, next_beacon=0;
+    static char line[384];
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(50));
         State s;
@@ -143,18 +167,30 @@ static void wheel_diag_task(void *arg)
                 (long long)(s.ticks[0]-prev.ticks[0]),(long long)(s.ticks[1]-prev.ticks[1]),
                 (long long)(s.ticks[2]-prev.ticks[2]),(long long)(s.ticks[3]-prev.ticks[3]));
         }
-        // Repeat the original snapshot so serial capture may start after the trip.
-        if (s.reason==FEEDBACK && s.at>=next_report) {
+        // Keep the first trip available even if an E-stop later masks FEEDBACK.
+        if (s.at>=next_report && (s.reason==FEEDBACK || s.reason==ESTOP)) {
             taskENTER_CRITICAL(&lock);
             WheelFault f=wheel_fault;
             taskEXIT_CRITICAL(&lock);
-            ESP_LOGW("wheel_fault","trip_ms=%lld first=M%d cause=%s dt_us=%d low_ms=%d "
-                "ref_mm_s=%d raw_mm_s=%d filtered_mm_s=%d prior_pwm=%d,%d,%d,%d step_dH=%d,%d,%d,%d",
-                (long long)(f.at/1000),f.wheel,f.overspeed?"SPEED_SPIKE":"LOW_OR_REVERSE",
-                (int)lroundf(f.dt*1e6f),(int)lroundf(f.stalled*1000),
-                (int)lroundf(f.ref*1000),(int)lroundf(f.raw*1000),(int)lroundf(f.filtered*1000),
-                f.pwm[0],f.pwm[1],f.pwm[2],f.pwm[3],f.delta[0],f.delta[1],f.delta[2],f.delta[3]);
             next_report=s.at+3000000;
+            if (f.wheel) {
+                int n=snprintf(line,sizeof(line),"wheel_fault trip_ms=%lld first=M%d cause=%s dt_us=%d low_ms=%d "
+                    "ref_mm_s=%d raw_mm_s=%d filtered_mm_s=%d prior_pwm=%d,%d,%d,%d step_dH=%d,%d,%d,%d",
+                    (long long)(f.at/1000),f.wheel,f.overspeed?"SPEED_SPIKE":"LOW_OR_REVERSE",
+                    (int)lroundf(f.dt*1e6f),(int)lroundf(f.stalled*1000),
+                    (int)lroundf(f.ref*1000),(int)lroundf(f.raw*1000),(int)lroundf(f.filtered*1000),
+                    f.pwm[0],f.pwm[1],f.pwm[2],f.pwm[3],f.delta[0],f.delta[1],f.delta[2],f.delta[3]);
+                if (n>0 && n<(int)sizeof(line)) {
+                    ESP_LOGW("wheel_fault","%s",line+sizeof("wheel_fault ")-1);
+                    wheel_log_udp(line);
+                }
+            }
+        }
+        if (s.at>=next_beacon) {
+            next_beacon=s.at+3000000;
+            snprintf(line,sizeof(line),"wheel_status uptime_ms=%lld reason=%s",
+                     (long long)(s.at/1000),names[s.reason]);
+            wheel_log_udp(line);
         }
         prev=s;
     }
@@ -192,7 +228,7 @@ void app_main(void)
              CONFIG_ROVER_DOMAIN);
     ESP_LOGI("rover","offset=%d cap=%d stop_mm=%d ticks_rev=%d order=M1,M2,M3,M4",
              geom.deadband,geom.ceiling,CONFIG_ROVER_STOP_MM,CONFIG_ROVER_TICKS);
-    if(xTaskCreate(wheel_diag_task,"wheel_diag",4096,NULL,2,NULL)!=pdPASS) abort();
+    if(xTaskCreate(wheel_diag_task,"wheel_diag",6144,NULL,2,NULL)!=pdPASS) abort();
     if (!strlen(CONFIG_ESP_WIFI_SSID)) {
         ESP_LOGW("rover","SSID empty: sensor diagnostics only");
         for (;;) {

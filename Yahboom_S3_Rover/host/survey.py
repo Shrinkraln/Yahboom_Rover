@@ -3,7 +3,7 @@ import math
 import time
 
 from calibrate import scan_stats, stamp
-from arena import START, SIDE, SIZE, RES
+from arena import START, SIDE, SIZE, RES, survey_pose
 from control import RosBus, ZERO, offline
 
 
@@ -49,8 +49,7 @@ def check_path(area, pose, odom, scan, velocity, clearance):
             or not math.hypot(i.origin.position.x,i.origin.position.y) < 1e-6):
         raise ValueError("缺少固定 2 m 建图区域")
     x, y, a = xy_heading(pose, "map")
-    u, v, b = xy_heading(odom, "odom")
-    u, v = u+START, v+START
+    u, v, b = survey_pose(*xy_heading(odom, "odom"))
     if math.hypot(x-u,y-v) > .12 or math.cos(a-b) < math.cos(math.radians(15)):
         raise ValueError("SLAM 与起点里程计偏差过大，停止复核")
     segment(u,v,b,velocity,clearance)

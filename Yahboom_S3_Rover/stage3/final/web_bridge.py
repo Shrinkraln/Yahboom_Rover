@@ -18,7 +18,7 @@ from flask import Flask, Response, send_from_directory, request
 from flask_socketio import SocketIO
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]/"host"))
-from arena import START, anchor, transform_origin, add_scan_direction, reverse_x3
+from arena import START, START_YAW, anchor, transform_origin, add_scan_direction, reverse_x3
 from control import REASONS, Controller, DryBus, RosBus, offline, translate
 
 os.environ.setdefault("ROS_DOMAIN_ID","20")
@@ -586,7 +586,7 @@ def current():
         i=code&255
         s.update(status_code=code,reason=REASONS[i] if i<len(REASONS) else "UNKNOWN",
                  active=bool(code&256),four=bool(code&512),age=round(time.monotonic()-at,3))
-    return dict(s,mode=mode,group=group,start=START,replay=replay_only,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
+    return dict(s,mode=mode,group=group,start=START,start_yaw=START_YAW,replay=replay_only,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
                 encoder_200ms=bridge.wheels())
 
 def event(kind,**fields):
