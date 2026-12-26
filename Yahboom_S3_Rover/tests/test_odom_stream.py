@@ -1,5 +1,6 @@
 """Offline timing regressions. No ROS daemon or robot required."""
 import math
+import struct
 from pathlib import Path
 import sys
 import unittest
@@ -7,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from map_tf import OdomStream
-from check_mapping_link import Stats
+from check_mapping_link import Detail, Stats, scan_layout
 
 
 ZERO = (0., 0., 0.)
@@ -106,6 +107,43 @@ class OdomStreamTests(unittest.TestCase):
             self.feed(4.1+i*.05)
         self.assertTrue(self.s.ready(108.1, 8.1))
         self.assertFalse(self.s.scan_ok(108.1-3.382, 108.1, 8.1))
+
+
+class LinkDetailTests(unittest.TestCase):
+    @staticmethod
+    def packet(order="<", frame=b"laser_frame\0"):
+        prefix = b"\0\1\0\0" if order == "<" else bytes(4)
+        header = struct.pack(order+"iII", 5, 7, len(frame)) + frame
+        return (prefix + header + bytes(-len(frame) % 4) + bytes(28)
+                + struct.pack(order+"I", 361) + bytes(361*4) + bytes(4))
+
+    def test_wire_format(self):
+        for order in "<>":
+            packet = self.packet(order)
+            self.assertEqual(len(packet), 1508)
+            self.assertEqual(scan_layout(packet), ("expected", 5000000007))
+            self.assertEqual(scan_layout(packet[:1400])[0], "short_ranges")
+            self.assertEqual(scan_layout(packet[:-4])[0], "missing_intensities_length")
+            self.assertEqual(scan_layout(packet[:-4]+b"\xff"*4)[0], "short_intensities")
+        self.assertEqual(scan_layout(self.packet(frame=b"other\0"))[0], "other_layout")
+
+    def test_unknown_or_incomplete(self):
+        packet = self.packet()
+        for n in range(len(packet)):
+            self.assertNotEqual(scan_layout(packet[:n])[0], "expected")
+        self.assertEqual(scan_layout(b"\x00\x07\x00\x00")[0], "unsupported_cdr")
+        self.assertEqual(scan_layout(packet[:12]+b"\xff"*4)[0], "invalid_header")
+
+    def test_distinct_timestamp_counts(self):
+        d = Detail()
+        d.stamps["/odom"].update([1, 2, 2, 3])
+        d.stamps["/imu"].update([1, 3, 4, 5])
+        self.assertEqual(d.pairs("/odom", "/imu"), (2, 1, 2))
+        d.raw(self.packet(), .1)
+        d.raw(self.packet(), .2)
+        self.assertEqual(d.pairs("raw_scan", "/scan"), (0, 1, 0))
+        self.assertEqual(d.layouts["expected"], 2)
+        self.assertEqual(d.sizes[1508], 2)
 
 
 if __name__ == "__main__":
