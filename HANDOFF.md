@@ -17,21 +17,22 @@
 
 ### 实车电脑核对，保留原工作区
 
-从原仓库根目录执行。第二条 diff 比较已跟踪文件，单独比较未跟踪的记录器。git diff --no-index 返回 1 表示存在差异。
+2026-12-26 实车电脑已对比交接提交 `401f002`。在 Yahboom_S3_Rover 子目录中，9 个本地修改的已跟踪文件与交接版均无差异。git status 中的 M 表示相对本地 main 有修改。此结论只覆盖该子目录，不涉及本机提交历史或运行环境。
+
+唯一待核对的是 `wheel_wifi_log.py`。交接分支有 226 行，本地为未跟踪文件。git diff --stat 将其列为删除，无法据此判断本地内容是否相同。实车电脑可直接在 Yahboom_S3_Rover 目录执行以下只读检查，无需切换分支。
 
 ```bash
-cd "$(git rev-parse --show-toplevel)"
-git fetch origin handoff/rover-20261226:refs/remotes/origin/handoff/rover-20261226
-ref=origin/handoff/rover-20261226
-git status -sb
-git log --oneline origin/main..HEAD
-git diff --stat "$ref" -- Yahboom_S3_Rover
-git diff "$ref" -- Yahboom_S3_Rover
-git worktree add --detach ../rover-review "$ref"
-git diff --no-index ../rover-review/Yahboom_S3_Rover/wheel_wifi_log.py Yahboom_S3_Rover/wheel_wifi_log.py
+git rev-parse 401f002:Yahboom_S3_Rover/wheel_wifi_log.py
+git hash-object --no-filters -- wheel_wifi_log.py
 ```
 
-已有 ../rover-review 时选新目录。若有本机独有修改，先在原目录新建本地保留分支，逐项审查并按文件提交。不要批量加入 rover_*.log、密钥或本地地图。合并导航时先对照两边的坐标约定和看板逻辑，重点检查 control.py、web_bridge.py、panel_bridge.js 及地图点击坐标。两套控制端不要同时运行。
+两行均为 `2d6c12d2296de63de9209409937aff7cee21a02a` 即字节一致。若不同，用以下命令查看差异，保留本机文件。
+
+```bash
+git show 401f002:Yahboom_S3_Rover/wheel_wifi_log.py | diff -u - wheel_wifi_log.py
+```
+
+若有本机独有修改，先在原目录新建本地保留分支，逐项审查并按文件提交。不要批量加入 rover_*.log、密钥或本地地图。合并导航时先对照两边的坐标约定和看板逻辑，重点检查 control.py、web_bridge.py、panel_bridge.js 及地图点击坐标。两套控制端不要同时运行。
 
 ## 文件索引
 
