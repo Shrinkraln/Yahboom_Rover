@@ -18,3 +18,4 @@ stage3/final/logs/
 /maps_local/
 
 /photos_local/
+rover_*.log
