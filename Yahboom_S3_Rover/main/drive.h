@@ -27,6 +27,12 @@ typedef struct {
     int wheel, pwm[4], delta[4];
     bool overspeed;
     float dt, ref, raw, filtered, stalled;
+    // All four wheels at the trip: stall progress, filtered speed and the
+    // last 40 periods (~400 ms) of encoder deltas, so a single-wheel failure
+    // can be told apart from a blocked or unpowered car.
+    float stall[4], filt[4];
+    int sum[4];
+    unsigned nz[4];
 } WheelFault;
 typedef struct {
     WheelFault fault;
@@ -37,6 +43,8 @@ typedef struct {
     int pwm[4];
     Twist pose, measured;
     int64_t counts[4];
+    int16_t hist[4][40];
+    uint8_t hidx;
 } Drive;
 void inverse(Geometry g, Twist v, float s[4]);
 Twist forward(Geometry g, const float s[4]);

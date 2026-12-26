@@ -153,6 +153,7 @@ static void wheel_diag_task(void *arg)
     static const char *const names[]={"READY","DISABLED","NO_LINK","NO_SCAN","BLIND",
         "OBSTACLE","TIMEOUT","INVALID","NEED_ZERO","RUN_LIMIT","ESTOP","FEEDBACK","OVERRUN"};
     State prev={0};
+    static int64_t beacon_ticks[4];
     int64_t next_report=0, next_beacon=0;
     static char line[384];
     for (;;) {
@@ -175,11 +176,17 @@ static void wheel_diag_task(void *arg)
             next_report=s.at+3000000;
             if (f.wheel) {
                 int n=snprintf(line,sizeof(line),"wheel_fault trip_ms=%lld first=M%d cause=%s dt_us=%d low_ms=%d "
-                    "ref_mm_s=%d raw_mm_s=%d filtered_mm_s=%d prior_pwm=%d,%d,%d,%d step_dH=%d,%d,%d,%d",
+                    "ref_mm_s=%d raw_mm_s=%d filtered_mm_s=%d prior_pwm=%d,%d,%d,%d step_dH=%d,%d,%d,%d "
+                    "stall_ms=%d,%d,%d,%d filt_mm_s=%d,%d,%d,%d dH_400ms=%d,%d,%d,%d nz_400ms=%u,%u,%u,%u",
                     (long long)(f.at/1000),f.wheel,f.overspeed?"SPEED_SPIKE":"LOW_OR_REVERSE",
                     (int)lroundf(f.dt*1e6f),(int)lroundf(f.stalled*1000),
                     (int)lroundf(f.ref*1000),(int)lroundf(f.raw*1000),(int)lroundf(f.filtered*1000),
-                    f.pwm[0],f.pwm[1],f.pwm[2],f.pwm[3],f.delta[0],f.delta[1],f.delta[2],f.delta[3]);
+                    f.pwm[0],f.pwm[1],f.pwm[2],f.pwm[3],f.delta[0],f.delta[1],f.delta[2],f.delta[3],
+                    (int)lroundf(f.stall[0]*1000),(int)lroundf(f.stall[1]*1000),
+                    (int)lroundf(f.stall[2]*1000),(int)lroundf(f.stall[3]*1000),
+                    (int)lroundf(f.filt[0]*1000),(int)lroundf(f.filt[1]*1000),
+                    (int)lroundf(f.filt[2]*1000),(int)lroundf(f.filt[3]*1000),
+                    f.sum[0],f.sum[1],f.sum[2],f.sum[3],f.nz[0],f.nz[1],f.nz[2],f.nz[3]);
                 if (n>0 && n<(int)sizeof(line)) {
                     ESP_LOGW("wheel_fault","%s",line+sizeof("wheel_fault ")-1);
                     wheel_log_udp(line);
@@ -188,8 +195,11 @@ static void wheel_diag_task(void *arg)
         }
         if (s.at>=next_beacon) {
             next_beacon=s.at+3000000;
-            snprintf(line,sizeof(line),"wheel_status uptime_ms=%lld reason=%s",
-                     (long long)(s.at/1000),names[s.reason]);
+            snprintf(line,sizeof(line),"wheel_status uptime_ms=%lld reason=%s dH=%lld,%lld,%lld,%lld",
+                     (long long)(s.at/1000),names[s.reason],
+                     (long long)(s.ticks[0]-beacon_ticks[0]),(long long)(s.ticks[1]-beacon_ticks[1]),
+                     (long long)(s.ticks[2]-beacon_ticks[2]),(long long)(s.ticks[3]-beacon_ticks[3]));
+            memcpy(beacon_ticks,s.ticks,sizeof beacon_ticks);
             wheel_log_udp(line);
         }
         prev=s;
