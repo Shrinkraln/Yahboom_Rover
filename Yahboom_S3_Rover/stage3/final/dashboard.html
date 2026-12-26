@@ -238,6 +238,11 @@ footer b{font-weight:500}
  #grpChip{display:none} #estop{padding-inline:8px}
  .ev{grid-template-columns:74px 62px 1fr;gap:4px}
 }
+#navPanel .chips button{flex:1;min-height:36px;font-size:13px;font-weight:600}
+#navGo{color:var(--ok);border-color:var(--ok)}
+#navGo:disabled{opacity:.45;cursor:default}
+#navStop{color:var(--fail);border-color:var(--fail)}
+#navNote{font:13px/1.6 var(--mono);min-height:2.9em}
 </style></head>
 <body>
 <header>
@@ -256,6 +261,12 @@ footer b{font-weight:500}
 <div class="wrap">
   <!-- 左列：指令 + 卡片流 -->
   <div class="col">
+    <section class="panel" id="navPanel" hidden>
+      <h2>坐标任务<span class="tag" id="navTag"></span></h2>
+      <div id="navNote" role="status"></div>
+      <div class="chips"><button id="navGo" disabled>确认导航</button><button id="navStop">停车</button></div>
+      <div class="hint">青线为路线，圆环为车位，粉色为拍摄目标。预览 10 秒有效。Esc 停车。</div>
+    </section>
     <section class="panel" id="jog" aria-label="底盘点动">
       <h2>底盘点动<label>单步时长
         <select id="stepMs" disabled>
@@ -277,7 +288,7 @@ footer b{font-weight:500}
       <div id="jogReview"></div>
     </section>
     <div class="panel">
-      <h2>指令入口<span class="tag">自然语言</span></h2>
+      <h2>指令入口<span class="tag" id="instrTag">自然语言</span></h2>
       <textarea id="instr" maxlength="300" placeholder="例如：依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么"></textarea>
       <div class="chips">
         <button data-q="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">巡检</button>

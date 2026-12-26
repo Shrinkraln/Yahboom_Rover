@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Run one trusted local gateway per robot. Live ROS access is opt-in."""
 import argparse
+import contextlib
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from control import Controller, DryBus, RosBus, offline, translate
+
+# MCP has no browser session; the navigator accepts this fixed owner id.
+MCP_SID = "mcp"
 
 def snapshot(c):
     at,data=getattr(c.bus,"jpg",(0,b""))
@@ -14,18 +19,71 @@ def snapshot(c):
         raise ValueError("没有新鲜 JPEG")
     return data
 
-def main_mcp(c):
-    from mcp.server.fastmcp import FastMCP,Image
-    server=FastMCP("yahboom-rover")
+def nav_core(c):
+    """Navigator when the controller drives a map (--navigate), else None."""
+    core = getattr(c, "core", c)
+    if callable(getattr(core, "preview", None)) and callable(getattr(core, "follow", None)):
+        return core
+    return None
+
+def heartbeat(core, sid=MCP_SID, interval=.2):
+    """Context manager: beat the navigator while a blocking MCP tool runs.
+
+    A running leg requires a heartbeat every 0.8 s; the browser provides one
+    for web clients, MCP provides its own. No-op without heartbeat support.
+    """
+    if not callable(getattr(core, "heartbeat", None)):
+        return contextlib.nullcontext()
+    stop = threading.Event()
+    def loop():
+        while not stop.wait(interval):
+            try:
+                core.heartbeat(sid)
+            except Exception:
+                return
+    thread = threading.Thread(target=loop, daemon=True, name="mcp-heartbeat")
+    @contextlib.contextmanager
+    def running():
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+    return running()
+
+def make_mcp(c, emit=None, detector=None):
+    from mcp.server.fastmcp import FastMCP, Image
+    from detect import decode_jpeg, detections_to_dicts, make_detector
+    server = FastMCP("yahboom-rover")
+    nav = nav_core(c)
+    if detector is None:
+        try:
+            detector = make_detector()
+        except ValueError as exc:
+            print(f"本地检测不可用：{exc}", file=sys.stderr, flush=True)
+            detector = None
+    elif detector == "unavailable":
+        detector = None
+
+    def note(exc):
+        text = str(exc)[:160]
+        if emit:
+            emit("report", result="中止", report_parts={"结果": text}, loop_count=1)
+        return text
 
     @server.tool()
     def propose(text:str)->dict:
         """Translate a single natural-language request. Show the proposal to the user and wait for approval."""
+        if nav:
+            raise ValueError("导航模式只允许带坐标的 preview_route")
+
         return c.propose(text)
 
     @server.tool()
     def execute(token:str)->dict:
         """Send a previously approved proposal once within ten seconds. Never execute automatically."""
+        if nav:
+            raise ValueError("导航模式请通过 navigate 确认")
         return c.execute(token)
 
     @server.tool()
@@ -48,7 +106,70 @@ def main_mcp(c):
         """Return a fresh JPEG to the calling client only on an explicit image request."""
         return Image(data=snapshot(c),format="jpeg")
 
-    server.run(transport="stdio")
+    @server.tool()
+    def places()->dict:
+        """Read optional historical annotations only. Never infer a task address from labels."""
+        if nav is None:
+            raise ValueError("未启用导航（请用 --navigate 启动）")
+        return {"places":[{"name":p["name"],"aliases":p["aliases"],"x":p["x"],"y":p["y"]}
+                          for p in nav.arena.labels],
+                "semantics":[{"label":e["label"],"score":e["score"],"x":e["x"],"y":e["y"]}
+                             for e in nav.arena.semantics]}
+
+    @server.tool()
+    def preview_route(text:str|None=None, x:float|None=None, y:float|None=None)->dict:
+        """Pass the user's exact 去(x,y)点转圈 or 去(x,y)拍照 as text. Explicit numeric x,y alone previews a move only. Never infer coordinates."""
+        if nav is None:
+            raise ValueError("未启用导航")
+        if text is not None and x is None and y is None:
+            data = {"text":text}
+        elif text is None and x is not None and y is not None:
+            data = {"x":x,"y":y}
+        else:
+            raise ValueError("请只给出原始任务文本或一组显式坐标")
+        try:
+            plan = nav.preview(MCP_SID, data)
+        except Exception as exc:
+            raise ValueError(note(exc)) from None
+        if emit:
+            emit("instruction", text="MCP 导航预览 · "+plan["note"], path=plan["path"])
+            emit("audit", call={"name": "navigate", "arguments": data}, ok=True,
+                 reason="路径净空通过，等待确认")
+        return dict(plan,confirm_with="navigate")
+
+    @server.tool()
+    def navigate(token:str)->dict:
+        """Confirm and follow a previewed route once. Blocks until arrival, fault or stop(). One client owns a route at a time."""
+        if nav is None:
+            raise ValueError("未启用导航（请用 --navigate 启动）")
+        try:
+            with heartbeat(nav):
+                result = nav.follow(MCP_SID, token)
+        except Exception as exc:
+            raise ValueError(note(exc)) from None
+        if emit:
+            emit("report", result=result, report_parts={"结果": result}, loop_count=1)
+        return {"result": result}
+
+    @server.tool()
+    def detect_objects()->dict:
+        """Run the local detection model on the freshest camera frame. No cloud; without a model, available is False."""
+        if detector is None:
+            return {"available": False, "detections": [],
+                    "note": "未配置本地检测模型（ROVER_DETECT_MODEL 或 models/yolov8n.onnx）"}
+        jpeg = snapshot(c)
+        frame = decode_jpeg(jpeg)
+        if frame is None:
+            raise ValueError("相机帧无法解码，检查相机流或图像编码")
+        found = detections_to_dicts(detector.detect(frame))
+        if emit:
+            emit("vision", yolo=found)
+        return {"available": True, "detections": found}
+
+    return server
+
+def main_mcp(c, emit=None, detector=None):
+    make_mcp(c, emit=emit, detector=detector).run(transport="stdio")
 
 def make_http(c,port):
     # The legacy CLI and Stage3 share one UI, one controller and one ROS node.

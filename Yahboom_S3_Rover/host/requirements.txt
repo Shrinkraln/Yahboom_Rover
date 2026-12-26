@@ -1,2 +1,4 @@
 mcp>=1.12,<2
 -r ../stage3/final/requirements.txt
+
+Pillow>=9.1
