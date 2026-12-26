@@ -7,6 +7,7 @@ import numpy as np
 
 from arena import RES, SIDE, SIZE
 from costmap import costs, places, read_map
+from semantic import read_semantic, resolve_semantic
 
 
 def clear_segment(points, start, end, radius):
@@ -33,6 +34,8 @@ class Arena:
             if (p["frame"] != "map" or not all(math.isfinite(p[k]) for k in ("x", "y"))
                     or not all(isinstance(n, str) and n.strip() for n in [p["name"], *p["aliases"]])):
                 raise ValueError("地点数据无效")
+        # Semantic layer is additive: missing semantic.json keeps point navigation.
+        self.semantics = read_semantic(folder)
         # Every non-free cell is covered by its circumcircle, even at corners.
         unknown = (self.grid < 0) | (self.grid > 25)
         self.blocked = (np.argwhere(unknown)[:, ::-1]+.5)*RES
@@ -52,6 +55,9 @@ class Arena:
             if len(found) != 1:
                 raise ValueError("请输入唯一的完整地点名或别名")
             return found[0]["x"], found[0]["y"]
+        if type(data) is dict and set(data) == {"semantic"} and type(data["semantic"]) is str:
+            # 语义目标是标签层：导航前的净空与障碍检查仍然照常。
+            return resolve_semantic(self.semantics, data["semantic"])
         if (type(data) is not dict or set(data) != {"x", "y"}
                 or any(type(z) not in (int, float) or not 0 <= z < SIDE for z in data.values())):
             raise ValueError("目标须在 2 m 地图内")
