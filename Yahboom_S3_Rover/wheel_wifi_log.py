@@ -30,8 +30,11 @@ CAUSES = {'SPEED_SPIKE':'原始轮速尖峰', 'LOW_OR_REVERSE':'沿指令方向�
 FAULT = re.compile(
     r'wheel_fault trip_ms=(\d+) first=(M[1-4]) cause=(SPEED_SPIKE|LOW_OR_REVERSE) '
     r'dt_us=(\d+) low_ms=(\d+) ref_mm_s=(-?\d+) raw_mm_s=(-?\d+) filtered_mm_s=(-?\d+) '
-    r'prior_pwm=(-?\d+(?:,-?\d+){3}) step_dH=(-?\d+(?:,-?\d+){3})')
-BEACON = re.compile(r'wheel_status uptime_ms=(\d+) reason=([A-Z_]+)')
+    r'prior_pwm=(-?\d+(?:,-?\d+){3}) step_dH=(-?\d+(?:,-?\d+){3})'
+    r'(?: stall_ms=(-?\d+(?:,-?\d+){3}) filt_mm_s=(-?\d+(?:,-?\d+){3}) '
+    r'dH_400ms=(-?\d+(?:,-?\d+){3}) nz_400ms=(\d+(?:,\d+){3}))?')
+BEACON = re.compile(r'wheel_status uptime_ms=(\d+) reason=([A-Z_]+)'
+                    r'(?: dH=(-?\d+(?:,-?\d+){3}))?')
 
 
 def decode(data):
@@ -40,14 +43,23 @@ def decode(data):
     line = data.decode('ascii').strip()
     m = BEACON.fullmatch(line)
     if m and m[2] in REASONS:
-        return dict(event='wheel_status', uptime_ms=int(m[1]), reason=m[2])
+        item = dict(event='wheel_status', uptime_ms=int(m[1]), reason=m[2])
+        if m[3]:
+            item['dH'] = list(map(int, m[3].split(',')))
+        return item
     m = FAULT.fullmatch(line)
     if not m:
         return None
-    return dict(event='wheel_fault', trip_ms=int(m[1]), first=m[2], position=WHEELS[m[2]],
+    item = dict(event='wheel_fault', trip_ms=int(m[1]), first=m[2], position=WHEELS[m[2]],
                 cause=m[3], dt_us=int(m[4]), low_ms=int(m[5]), ref_mm_s=int(m[6]),
                 raw_mm_s=int(m[7]), filtered_mm_s=int(m[8]),
                 prior_pwm=list(map(int,m[9].split(','))), step_dH=list(map(int,m[10].split(','))))
+    if m[11]:
+        item.update(stall_ms=list(map(int,m[11].split(','))),
+                    filt_mm_s=list(map(int,m[12].split(','))),
+                    dH_400ms=list(map(int,m[13].split(','))),
+                    nz_400ms=list(map(int,m[14].split(','))))
+    return item
 
 
 class Recorder:
@@ -121,6 +133,21 @@ class Recorder:
                   f"目标/原始/滤波={ref}/{item['raw_mm_s']}/{item['filtered_mm_s']} mm/s"
                   f"  低反馈={item['low_ms']} ms  采样={item['dt_us']} μs\n"
                   f"prior_pwm={item['prior_pwm']}  step_dH={item['step_dH']}",flush=True)
+            if 'stall_ms' in item:
+                wheel = int(item['first'][1]) - 1
+                others = item['stall_ms'][:wheel] + item['stall_ms'][wheel+1:]
+                moving_others = [d for i,d in enumerate(item['dH_400ms']) if i != wheel and d]
+                print(f"M1~M4 堵转累计={item['stall_ms']} ms  滤波轮速={item['filt_mm_s']} mm/s\n"
+                      f"近 400ms 计数合计={item['dH_400ms']}  非零周期数={item['nz_400ms']}",flush=True)
+                if max(others, default=0) >= 350:
+                    print('其余轮堵转累计也接近触发值：更像整车受阻或驱动电源异常。'
+                          '核对 VM 电源、车轮是否被卡住，再逐轮手转核实编码器。',flush=True)
+                elif moving_others:
+                    print('其余轮近 400ms 有计数而触发轮无：优先按 MOTOR_CHECK.md 排查触发轮'
+                          '的接线、滚子阻力、编码器与驱动输出。',flush=True)
+                elif item['dH_400ms'][wheel]:
+                    print('触发轮有微弱计数但滤波轮速不足：该轮受阻或驱动无力，'
+                          '重点查机械阻力与驱动输出。',flush=True)
 
     def report(self, ros, udp):
         now = time.monotonic()

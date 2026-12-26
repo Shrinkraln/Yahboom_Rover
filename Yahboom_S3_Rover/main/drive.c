@@ -36,6 +36,19 @@ static Reason feedback_trip(Drive *d, int wheel, int64_t now, float dt,
     WheelFault *f=&d->fault;
     *f=(WheelFault){.at=now,.wheel=wheel+1,.dt=dt,.raw=raw,.ref=ref,
         .overspeed=(ref==0),.filtered=d->filtered[wheel],.stalled=d->stalled[wheel]};
+    for (int i=0;i<4;i++) {
+        f->stall[i]=d->stalled[i];
+        f->filt[i]=d->filtered[i];
+        int s=0;
+        unsigned n=0;
+        for (int k=0;k<40;k++) {
+            int h=d->hist[i][k];
+            s+=h;
+            n+=h!=0;
+        }
+        f->sum[i]=s;
+        f->nz[i]=n;
+    }
     memcpy(f->pwm,prior,sizeof f->pwm);
     memcpy(f->delta,ticks,sizeof f->delta);
     return stop(d,d->latch=FEEDBACK);
@@ -44,7 +57,11 @@ static Reason feedback_trip(Drive *d, int wheel, int64_t now, float dt,
 Reason control(Drive *d, Geometry g, Input in, int64_t now, float dt, const int ticks[4])
 {
     // Keep raw counts observable during a latched stop. Never re-arm here.
-    for (int i=0;i<(g.four?4:2);i++) d->counts[i]+=ticks[i];
+    for (int i=0;i<(g.four?4:2);i++) {
+        d->counts[i]+=ticks[i];
+        d->hist[i][d->hidx]=(int16_t)ticks[i];
+    }
+    d->hidx=(uint8_t)((d->hidx+1)%40);
     if (in.estop) d->latch = ESTOP;
     if (d->latch) return stop(d,d->latch);
     if (!(dt>0 && dt<=0.05f)) return stop(d,OVERRUN);

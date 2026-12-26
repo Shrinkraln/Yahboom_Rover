@@ -77,6 +77,10 @@ static void motor_replay(int offset, int expected)
     assert(peak==expected);
     assert(d.fault.wheel==1 && !d.fault.overspeed && d.fault.at==1410000);
     assert(d.fault.pwm[0]==-peak && d.fault.ref<0 && d.fault.stalled>.4f);
+    // Equal stall: M1 is checked first and trips. The snapshot carries the
+    // other wheels one period behind, with no movement in the 400 ms window.
+    assert(d.fault.stall[0]>.4f && d.fault.stall[1]>.39f && d.fault.stall[1]<d.fault.stall[0]);
+    for(int j=0;j<4;j++) assert(!d.fault.sum[j] && !d.fault.nz[j] && d.fault.filt[j]==0);
     ticks[2]=3;
     assert(control(&d,g,x,x.received+10000,.01f,ticks)==FEEDBACK && d.counts[2]==3);
     assert(d.fault.delta[2]==0 && d.fault.at==1410000);
@@ -118,8 +122,35 @@ static void fault_snapshot(void)
     assert(control(&d,g,x,1000000,.01f,ticks)==FEEDBACK);
     assert(!d.fault.overspeed && d.fault.wheel==4 && d.fault.ref>0 && d.fault.filtered<0);
     for(int i=0;i<4;i++) assert(!d.pwm[i] && d.fault.pwm[i]==251+i);
+    assert(d.fault.stall[3]>.4f && d.fault.stall[2]==0);
+    assert(d.fault.sum[0]==0 && d.fault.sum[2]==4 && d.fault.sum[3]==-4);
+    assert(d.fault.nz[2]==1 && d.fault.nz[3]==1 && d.fault.filt[3]<0);
     assert(control(&d,g,x,1010000,.01f,ticks)==FEEDBACK && d.fault.at==1000000);
     puts("feedback trip snapshot and latch passed");
+}
+static void m2_stall_isolation(void)
+{
+    Geometry g={true,.255f,.2042f/1040,512,650};
+    Input x={.enabled=true,.link=true,.valid=true,.covered=true,.received=1000000,.scan_at=1000000};
+    Drive d={0};
+    int ticks[4]={0};
+    assert(control(&d,g,x,x.received,.01f,ticks)==READY);
+    x.cmd.y=.08f; // strafe left: M1,M4 negative; M2,M3 positive
+    for(int i=1;i<=50;i++) {
+        x.received=x.scan_at=1000000+i*10000;
+        ticks[0]=-4; ticks[1]=0; ticks[2]=4; ticks[3]=-4;
+        Reason r=control(&d,g,x,x.received,.01f,ticks);
+        if(i<41) assert(r==READY);
+        else assert(r==FEEDBACK);
+    }
+    // Only M2 stalls while the other three count every period: M2 must trip
+    // alone, and the snapshot must keep the other wheels' activity visible.
+    assert(d.fault.wheel==2 && !d.fault.overspeed && d.fault.stall[1]>.4f);
+    for(int j=0;j<4;j++) if(j!=1) assert(d.fault.stall[j]==0);
+    assert(d.fault.sum[0]==-160 && d.fault.sum[1]==0 && d.fault.sum[2]==160 && d.fault.sum[3]==-160);
+    assert(d.fault.nz[0]==40 && d.fault.nz[1]==0 && d.fault.nz[2]==40 && d.fault.nz[3]==40);
+    assert(d.fault.filt[1]==0 && d.fault.filt[0]<0 && d.fault.filt[2]>0);
+    puts("M2-only stall isolated with per-wheel snapshot");
 }
 int main(int argc,char **argv)
 {
@@ -129,6 +160,7 @@ int main(int argc,char **argv)
     assert(!x3_near(INFINITY,200) && x3_near(.31f,350));
     fault_snapshot();
     motor_replay(0,207); motor_replay(512,637); wheel_signs();
+    m2_stall_isolation();
     Geometry g={true,.255f,.2042f/1040,0,650};
     for(int i=-10;i<11;i++) for(int j=-10;j<11;j++) for(int k=-10;k<11;k++) {
         Twist v={i*.01f,j*.01f,k*.04f};
