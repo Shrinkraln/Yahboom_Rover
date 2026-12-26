@@ -18,6 +18,14 @@ export ROS_DOMAIN_ID=20
 - 只有 /odom 和 /scan 间歇中断时，对照固件 link_diag、scan_diag、Agent 日志和消息发布端。这两路在当前固件上使用可靠发布，/imu 和 /car/status 为尽力发布。接收侧的统计本身不能证明具体丢包点。
 - 如有 sequence size exceeds remaining buffer，记录出现时间并检查 ros2 topic info /scan -v 和 ros2 topic info /odom -v 的类型、来源及端点数量。反序列化失败可能发生在 Python 回调之前。脚本只能统计已收到的消息，不能修复损坏的数据。
 
+## 检查成对消息和雷达长度
+
+在同一终端执行 `/usr/bin/python3 tools/check_mapping_link.py --seconds 60 --detail`。详细模式增加一个只读的 /scan 原始订阅，最多采集 600 秒。先核对结束时每个话题是否恰有一个预期发布者。
+
+- 固件 publish_motion 使用同一份状态给 /odom 和 /imu 填入完全相同的秒、纳秒。按时间戳去重后，“仅 /imu”表示同时间戳的 /odom 没被这个订阅者观察到。两个话题分别发送，不能将差值直接解释为无线丢包率。
+- raw_scan 是上位机取得的序列化 ROS 消息，不是 Wi-Fi 或 XRCE 原始分片。当前 laser_frame、361 个距离、无强度数据时，典型 CDR1 消息为 1508 字节。expected 只确认结构和长度。short_ranges 等表示声明长度大于剩余数据，other_layout 可能表示其他驱动，unsupported_cdr 表示此检查器不支持相应编码。
+- raw_scan 和普通 /scan 是两个独立订阅者。未配对可能源自接收窗口、队列、调度或解析差异，不能单独证明损坏。若两者都没收到，无法据此排除 Agent 上游或 DDS 接收层的问题。若出现异常布局，保留摘要与前五条样例以供对照。
+
 ## 恢复建图
 
 运行 `bash tools/map.sh`。对单个超过 500 ms、提前超过 100 ms 的里程计消息，跳过且不重写原始时间戳。重复和小范围乱序也不积分。/scan 仍限制在提前 100 ms 到滞后 550 ms，恢复前一段的雷达帧不补发。暂停期间不输出新的 /survey/odom、/mapping_pose 或建图扫描。保留进程和已有地图，显示底图不代表允许移动。
