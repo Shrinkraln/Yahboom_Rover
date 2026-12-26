@@ -32,6 +32,9 @@ def scan_layout(data, fields=None):
         if fields is not None:
             fields.append(f"{name}={count} @byte{offset-4} remaining={len(data)-offset}B")
         if count > (len(data)-offset)//4:
+            if fields is not None and name == "intensities" and offset == len(data):
+                bits, = struct.unpack_from(endian + "f", data, offset-4)
+                fields.append(f"末字按 float32 解读={bits:.6g}")
             return "short_" + name, stamp
         lengths.append(count)
         offset += count*4
@@ -113,11 +116,42 @@ class Stats:
         return text
 
 
+def mapping_status(stat, publishers, end, now):
+    if publishers == 0:
+        return "无发布者，检查 map.sh 和 ROS_DOMAIN_ID"
+    if publishers != 1:
+        return f"多源，发现 {publishers} 个发布者"
+    if not stat.count:
+        return "有 1 个发布者，采集窗口内未收到消息"
+    age, silence = now-stat.stamp, end-stat.last
+    fresh = -.10 <= age <= stat.limit and silence <= stat.limit
+    state = "新鲜" if fresh else "过期或时钟异常"
+    return f"{state}，末帧帧龄 {age:.3f}s，距接收 {silence:.3f}s，上限 {stat.limit:.2f}s"
+
+
+def report_tf(buffer, now):
+    from rclpy.time import Time
+    from tf2_ros import TransformException
+    for parent, child in (("odom", "base_footprint"), ("slam_map", "odom"),
+                          ("map", "slam_map"), ("map", "base_footprint")):
+        try:
+            t = buffer.lookup_transform(parent, child, Time())
+        except TransformException as exc:
+            print(f"TF {parent} → {child} 不可用，{exc}")
+            continue
+        ts = t.header.stamp
+        age = now-(ts.sec+ts.nanosec*1e-9)
+        desc = "静态变换可用" if child == "slam_map" else f"帧龄 {age:.3f}s"
+        print(f"TF {parent} → {child} {desc}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--detail", action="store_true",
                         help="按源时间戳配对，另订阅原始 /scan 检查 CDR1 长度")
+    parser.add_argument("--mapping", action="store_true",
+                        help="检查 Survey 四路建图输出与 TF，叠加 --detail 时也检查车端输入")
     args = parser.parse_args()
     if args.detail and args.seconds > 600:
         parser.error("详细配对最多采集 600 秒")
@@ -132,12 +166,28 @@ def main():
 
     rclpy.init(args=[])
     node = rclpy.create_node("mapping_link_check", enable_rosout=False)
+    topics = []
+    if not args.mapping or args.detail:
+        topics.extend((("/odom", Odometry, .5), ("/scan", LaserScan, .55),
+                       ("/imu", Imu, .5), ("/car/status", UInt32, None)))
+    mapping = {}
+    if args.mapping:
+        from nav_msgs.msg import OccupancyGrid
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+        from tf2_ros import Buffer, TransformListener
+        buffer = Buffer()
+        listener = TransformListener(buffer, node)
+        mapping = {"/survey/odom": (PoseWithCovarianceStamped, .30),
+                   "/mapping_scan": (LaserScan, .45),
+                   "/mapping_pose": (PoseWithCovarianceStamped, .35),
+                   "/survey/map": (OccupancyGrid, 2.5)}
+        topics.extend((topic, cls, limit) for topic, (cls, limit) in mapping.items())
+        print("请保持一套 map.sh 运行。以下只检查本节点收到的数据与 TF，不判断能否行驶。")
     # Ignore DDS discovery in the first two seconds. Include silence at either end.
     start = time.monotonic()+2.
     stats = {}
     detail = Detail() if args.detail else None
-    for topic, cls, limit in (("/odom", Odometry, .5), ("/scan", LaserScan, .55),
-                              ("/imu", Imu, .5), ("/car/status", UInt32, None)):
+    for topic, cls, limit in topics:
         stats[topic] = Stats(start, limit)
 
         def receive(msg, name=topic):
@@ -146,13 +196,13 @@ def main():
                 return
             stat = stats[name]
             gap = at-stat.last
-            if gap > .5:
+            if gap > (2.5 if name == "/survey/map" else .5):
                 print(f"+{at-start:.2f}s {name} 接收中断 {gap:.3f}s 后恢复", flush=True)
             if stat.limit is None:
                 stat.record(at)
             else:
                 ts = msg.header.stamp
-                if detail:
+                if detail and name in detail.stamps:
                     detail.stamps[name].add(ts.sec*10**9 + ts.nanosec)
                 stat.record(at, ts.sec + ts.nanosec*1e-9, node.get_clock().now().nanoseconds*1e-9)
 
@@ -179,11 +229,16 @@ def main():
                 print(topic, stat.summary(end, end-start))
             if detail:
                 detail.report()
-                if rclpy.ok():
-                    for topic in stats:
-                        pubs = node.get_publishers_info_by_topic(topic)
-                        print(topic, "结束时发布者", len(pubs),
-                              [(p.node_name, p.topic_type, p.qos_profile.reliability.name) for p in pubs])
+            if (detail or mapping) and rclpy.ok():
+                now = node.get_clock().now().nanoseconds*1e-9
+                for topic, stat in stats.items():
+                    pubs = node.get_publishers_info_by_topic(topic)
+                    print(topic, "结束时发布者", len(pubs),
+                          [(p.node_name, p.topic_type, p.qos_profile.reliability.name) for p in pubs])
+                    if topic in mapping:
+                        print(topic, mapping_status(stat, len(pubs), end, now))
+                if mapping:
+                    report_tf(buffer, now)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

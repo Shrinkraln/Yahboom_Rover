@@ -12,7 +12,7 @@ export ROS_DOMAIN_ID=20
 /usr/bin/python3 tools/check_mapping_link.py --seconds 60
 ```
 
-脚本只订阅 /odom、/scan、/imu、/car/status。它用同一段时间对比四个话题。接收空档按上位机单调时钟计算，源间隔按连续两条消息的时间戳计算，帧龄为上位机 ROS 时间减去消息时间戳。/car/status 无时间戳。/scan 时间戳取扫描开始时刻，包含扫描用时。首尾静默也计入最长接收空档。
+默认模式只订阅 /odom、/scan、/imu、/car/status。它用同一段时间对比四个话题。接收空档按上位机单调时钟计算，源间隔按连续两条消息的时间戳计算，帧龄为上位机 ROS 时间减去消息时间戳。/car/status 无时间戳。/scan 时间戳取扫描开始时刻，包含扫描用时。首尾静默也计入最长接收空档。
 
 - 四路同时停更时，检查供电、无线连接、Agent 重连和主机负载。若原始 UDP 诊断心跳仍在，优先对照 Agent 和 ROS 接收链路。
 - 只有 /odom 和 /scan 间歇中断时，对照固件 link_diag、scan_diag、Agent 日志和消息发布端。这两路在当前固件上使用可靠发布，/imu 和 /car/status 为尽力发布。接收侧的统计本身不能证明具体丢包点。
@@ -31,6 +31,23 @@ export ROS_DOMAIN_ID=20
 在本车的 1508 字节标准帧中，距离数组长度位于字节偏移 56，361 个 float32 之后，偏移 1504 处是强度数组长度。若前面的字段和偏移都正确，末尾应声明 0 个强度值。详细模式会打印两个数组的实际声明数量、字段偏移和剩余字节。请同时检查 ranges 是否为 361，不能只凭总长度判定末尾损坏。摘要中的“其中普通 /scan 未收到”基于异常帧时间戳与普通订阅时间戳的集合差。
 
 建图节点现在用原始订阅先检查 CDR1 帧结构，再由 ROS 解析。检查失败时整帧丢弃，不填补回波、不改时间戳、不复用上一帧。后续合法帧仍需通过原来的时效、姿态和扫描检查。校验只覆盖本车的建图入口，其他直接订阅 /scan 的程序（包括本诊断的普通订阅）仍可能打印中间件报错。长度合法不能证明每个测距值都正确。
+
+## 排查 Web 的 /mapping_pose 提示
+
+保持小车静止、Agent 在线并运行一套 `bash tools/map.sh`。建图终端按 Ctrl+C 会保存并结束，保存后的地图文件不能持续发布位姿。另开同域终端，等待脚本自然结束。
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=20
+/usr/bin/python3 tools/check_mapping_link.py --mapping --seconds 10
+```
+
+单用 `--mapping` 只检查建图输出与 TF。需要同时检查车端输入时加 `--detail`。单用 `--detail` 看不到建图输出。详细模式对异常帧尾给出的 float32 仅为相同四字节的另一种读法，不能证明损坏的位置或用于修补帧。
+
+- 无发布者时检查建图终端是否退出、域是否一致。多源时用 `ros2 topic info /mapping_pose -v` 核对重复节点。仅保留一套建图进程。
+- 有一个发布者但没有消息时，先看 /survey/odom 和 /mapping_scan，再看 slam_map → odom、map → slam_map 和 map → base_footprint。建图终端会报告里程计暂停、TF 查询失败、时间越界以及首次发布。初始阶段可能短暂等待 TF。
+- 若诊断收到新鲜位姿但 Web 持续未收到首帧，核对 Web 进程的 ROS 域、Survey 模式和 /rover_gateway 的订阅。脚本与 Web 独立接收数据。端点数和 TF 仅为采集结束时的快照。
+- 过期提示同时给出消息帧龄与本机距上次接收的时间。四路新鲜也仍需通过原有的位姿、围栏、雷达和车端检查。
 
 ## 恢复建图
 

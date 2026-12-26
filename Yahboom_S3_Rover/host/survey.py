@@ -76,6 +76,24 @@ def check_path(area, pose, odom, scan, velocity, clearance):
             raise ValueError("底图障碍距预计路径过近")
 
 
+def require_source(node, latest, topic, limit):
+    count = node.count_publishers(topic)
+    if count == 0:
+        raise ValueError(f"{topic} 无发布者，请检查建图进程和 ROS_DOMAIN_ID")
+    if count != 1:
+        raise ValueError(f"{topic} 有 {count} 个发布者，请检查重复建图进程")
+    if topic not in latest:
+        hint = "，查看建图终端的 TF 和里程计提示" if topic == "/mapping_pose" else ""
+        raise ValueError(f"{topic} 有 1 个发布者，本节点尚未收到首帧{hint}")
+    at, msg = latest[topic]
+    age = node.get_clock().now().nanoseconds/1e9 - stamp(msg)
+    silence = time.monotonic()-at
+    if silence > limit or not -.1 <= age <= limit:
+        raise ValueError(f"{topic} 数据过期或时钟异常，帧龄 {age:.3f}s，"
+                         f"距接收 {silence:.3f}s，上限 {limit:.2f}s")
+    return msg
+
+
 class SurveyBus(RosBus):
     survey_guard = True
 
@@ -100,14 +118,7 @@ class SurveyBus(RosBus):
         if tuple(v) != ZERO:
             if not self.state()["four"]:
                 raise ValueError("需要四轮模式")
-            messages = []
-            for topic, _, limit in self.sources:
-                if self.node.count_publishers(topic) != 1 or topic not in self.latest:
-                    raise ValueError(topic+" 缺失或多源")
-                at, msg = self.latest[topic]
-                age = self.node.get_clock().now().nanoseconds/1e9-stamp(msg)
-                if time.monotonic()-at > limit or not -.1 <= age <= limit:
-                    raise ValueError(topic+" 数据过期")
-                messages.append(msg)
+            messages = [require_source(self.node, self.latest, topic, limit)
+                        for topic, _, limit in self.sources]
             check_path(*messages, v, self.clearance)
         super().send(v)
