@@ -1,0 +1,73 @@
+# 用原看板做出第一张 2 m × 2 m 地图
+
+**能看出纸箱在哪、哪里是空地，停下后还能打开保存的图，就算完成。** 允许轮廓稍厚、位置有偏差。用已有固件和 `preview`，跳过六方向校准、采样和系数计算。
+
+把车放在区域中央。靠边放两个高过雷达扫描面的纸箱，一个在车前偏左，一个在右侧，中间留出空地。关掉旧看板和其他控制程序。以下命令都在 `Yahboom_S3_Rover` 目录运行。
+
+### 1. 连车，已有 Agent 就跳过
+
+终端一保持运行。
+
+```bash
+bash tools/agent.sh 9999
+```
+
+### 2. 开始建图
+
+终端二执行，车先别动。雷达大致居中、正前方读数为 0° 时，二维预览可暂用下面的近似值。有安装参数就换成实际值，顺序为前、左、上偏移（毫米）和偏航角（度）。
+
+```bash
+bash tools/map.sh preview --laser 0 0 0 0
+```
+
+看到 **锁定起点** 后，保持这个终端运行。
+
+### 3. 打开控制看板，看看图
+
+终端三执行。按提示输入外廓半径和停车余量，单位 mm，空格隔开。半径要覆盖从车心和雷达中心到最远车体边缘的距离，余量要包含滑行、延迟和定位误差。
+
+**暂时不清楚这两个数**，在已加载 ROS 环境的终端用 `.venv/bin/python stage3/final/web_bridge.py --observe` 代替下面整段，只看图、原地保存。
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=20
+read -rp "外廓半径和停车余量（mm） " R M
+.venv/bin/python stage3/final/web_bridge.py --live --survey "$R" "$M"
+```
+
+打开 [原看板](http://127.0.0.1:5000)，选 **叠加**。如果两个纸箱已经能分辨，就可以保存。被遮住的地方看不清时，确认轮向和急停正常，在空地方向点动 **200 ms**，确认后等车停稳再看。无需绕场一圈。方向不对、触发保护或接近虚线就停。
+
+### 4. 保存成果
+
+停车，等画面稳定，选 **只地图** 截图。另开终端四执行。
+
+```bash
+bash tools/map.sh save
+```
+
+- 看到 `success=True`，记下返回的 `saved-...` 目录。其中的 **map.npz** 同时保存底图和当时的代价图，后续语义标注用它。
+- 看到「已保存」后，打开该行目录里的 **map.pgm** 查看静态地图，旁边的 **map.yaml** 一起保留。
+
+<details>
+<summary>重新在看板上打开保存的代价图</summary>
+
+先停掉建图进程和旧看板。终端二执行，粘贴刚才的 `saved-...` 目录路径。
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=20
+read -rp "快照目录 " D
+/usr/bin/python3 -s host/costmap.py replay "$D" --recorded
+```
+
+终端三加载 ROS 后执行，再刷新看板。
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=20
+.venv/bin/python stage3/final/web_bridge.py --replay-only
+```
+
+</details>
+
+[安装依赖、排查重影、精细校准和标注地点](MAPPING_REFERENCE.md)
