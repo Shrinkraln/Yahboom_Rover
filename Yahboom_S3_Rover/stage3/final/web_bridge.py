@@ -468,6 +468,8 @@ class Bridge:
         previous = {}
         while True:
             t = time.time()
+            if mode=="navigate":
+                update_navigation_view(self, adapter.bus)
             # Only transmit a newly received sample. Repeating a cache hides dead sensors.
             for key,period in (("pose",0.1),("scan",0.2),("survey_hits",0.2)):
                 raw=self.latest.get(key)
@@ -586,7 +588,7 @@ def current():
         i=code&255
         s.update(status_code=code,reason=REASONS[i] if i<len(REASONS) else "UNKNOWN",
                  active=bool(code&256),four=bool(code&512),age=round(time.monotonic()-at,3))
-    return dict(s,mode=mode,group=group,start=START,replay=replay_only,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
+    return dict(s,mode=mode,group=group,start=START,replay=replay_only,clearance=adapter.bus.clearance if mode=="survey" else s.get("clearance"),camera=IMAGE_TOPIC if raw_camera else cam_topic,
                 encoder_200ms=bridge.wheels())
 
 def event(kind,**fields):
@@ -656,6 +658,66 @@ class DashboardControl:
               report_parts={"结果":note,"证据":{"速度帧":result["frames"]},"局限":["未核实实际位移"]},loop_count=1)
         return result
 
+def load_navigation_map(arena):
+    payload=bytes(int(v)+128 for v in arena.display.flat)
+    bridge.latest["map"]=dict(session=secrets.token_hex(8),yaw=0.,places=arena.labels,
+        width=40,height=40,resolution=.05,origin=[0.,0.],data=base64.b64encode(payload).decode())
+
+
+def update_navigation_view(view,bus):
+    if bus.live:
+        sweep=bus.sweep
+        if sweep and sweep is not getattr(view,"nav_sweep",None):
+            view.nav_sweep=sweep
+            view.on_scan(sweep[1])
+            view.latest["survey_hits"]=sweep[2].tolist() if sweep[2] is not None else []
+        fix=bus.fix
+        if not fix or fix is getattr(view,"nav_fix",None) or bus.fault:
+            return
+        view.nav_fix=fix
+        x,y,a=fix[3]
+    else:
+        if time.monotonic()-getattr(view,"sim_at",0)<.1:
+            return
+        view.sim_at=time.monotonic()
+        x,y,a=bus.position
+    view.latest["pose"]=dict(x=x,y=y,theta=a,src="odom" if bus.live else "模拟")
+    view.counters["pose"]=view.counters.get("pose",0)+1
+
+
+@socketio.on("nav_preview")
+def nav_preview(data):
+    if mode!="navigate":
+        return {"error":"未启用导航"}
+    try:
+        plan=adapter.core.preview(request.sid,data)
+        event("instruction",text="导航预览 · "+plan["note"],path=plan["path"])
+        event("audit",call={"name":"navigate","arguments":data},ok=True,reason="路径净空通过，等待确认")
+        return plan
+    except Exception as exc:
+        event("audit",call={"name":"navigate","arguments":{}},ok=False,reason=public_error(exc))
+        return {"error":public_error(exc)}
+
+
+@socketio.on("nav_heartbeat")
+def nav_heartbeat():
+    if mode=="navigate":
+        adapter.core.heartbeat(request.sid)
+
+
+@socketio.on("nav_confirm")
+def nav_confirm(data):
+    if mode!="navigate" or not isinstance(data,dict):
+        return
+    try:
+        result=adapter.core.follow(request.sid,data.get("token"))
+        event("report",result=result,report_parts={"结果":result},loop_count=1)
+    except Exception as exc:
+        reason=public_error(exc)
+        socketio.emit("notice",{"text":reason},to=request.sid)
+        event("report",result="中止",report_parts={"结果":reason},loop_count=1)
+
+
 @socketio.on("connect")
 def on_connect(auth=None):
     if request.host.split(":")[0] not in ("127.0.0.1","localhost"):
@@ -668,6 +730,11 @@ def on_connect(auth=None):
 @socketio.on("disconnect")
 def on_disconnect(reason=None):
     global web_owner
+    if mode=="navigate":
+        with adapter.core.lock:
+            if adapter.core.owner==request.sid:
+                adapter.stop()
+        return
     with web_lock:
         if adapter and web_owner==request.sid:
             web_owner=None
@@ -679,6 +746,10 @@ def on_nl_instruction(data):
     text=data.get("text") if isinstance(data,dict) else None
     if not isinstance(text,str) or not 0<len(text.strip())<=300:
         socketio.emit("notice",{"text":"指令长度须为 1～300 字"},to=sid)
+        return
+    if mode=="navigate":
+        if "停" in text or "stop" in text.lower():
+            adapter.stop("急停" in text or "estop" in text.lower())
         return
     if mode=="observe":
         return
@@ -693,8 +764,8 @@ def on_nl_instruction(data):
 @socketio.on("manual_step")
 def manual_step(data):
     # This endpoint creates a proposal only. The server chooses both speeds.
-    if mode=="agent" or not adapter:
-        socketio.emit("notice",{"text":"外部 Agent 模式不提供底盘点动"},to=request.sid)
+    if mode in ("agent","navigate") or not adapter:
+        socketio.emit("notice",{"text":"当前模式不提供底盘点动"},to=request.sid)
         return
     if (type(data)!=dict or set(data)!={"direction","ms"} or
             data["direction"] not in ("前进","后退","左移","右移","左转","右转") or
@@ -718,7 +789,7 @@ def submit_step(sid,text,manual):
 @socketio.on("confirm_motion")
 def confirm_motion(data):
     sid=request.sid
-    if not adapter or sid!=web_owner or not isinstance(data,dict): return
+    if mode=="navigate" or not adapter or sid!=web_owner or not isinstance(data,dict): return
     try:
         adapter.execute(data.get("token"))
     except Exception as e:
@@ -790,8 +861,12 @@ def make_dashboard(controller,port):
 
 def main():
     global mode,adapter,raw_camera,POSE_TOPIC,SCAN_TOPIC,replay_only
-    p=argparse.ArgumentParser()
+    p=argparse.ArgumentParser(allow_abbrev=False)
     add_scan_direction(p)
+    p.add_argument("--navigate", type=Path, metavar="MAP_DIR", help="静态图导航，默认模拟")
+    p.add_argument("--footprint", type=int, nargs=2, metavar=("R_MM","M_MM"))
+    p.add_argument("--laser", type=float, nargs=4, metavar=("X_MM","Y_MM","Z_MM","YAW_DEG"))
+    p.add_argument("--profile",default="preview",help="导航里程计校准文件，默认单位系数")
     p.add_argument("--replay-only",action="store_true",help="只接收地图和地点，隔离实时传感器")
     p.add_argument("--observe",action="store_true",help="只读建图看板")
     p.add_argument("--survey", nargs=2, type=int, metavar=("RADIUS_MM","MARGIN_MM"),
@@ -809,6 +884,27 @@ def main():
     if args.agent and (not args.live or args.cloud or args.mcp):
         p.error("--agent requires --live and owns the instruction path, omit --cloud and --mcp")
     mode="agent" if args.agent else ("live" if args.live else "sim")+("-cloud" if args.cloud else "-offline")
+    if args.navigate:
+        if (args.survey or args.agent or args.observe or args.cloud or args.mcp or not args.footprint
+                or args.live and (not args.laser or SCAN_TOPIC!="/scan" or ODOM_TOPIC!="/odom")):
+            p.error("导航需 --footprint R M，实车另需 --live --laser X Y Z A 和原始 /scan、/odom，不能混用其他模式")
+        from route import Arena
+        from survey import clearance_mm
+        from map_tf import load_scales
+        from navigation import Simulation, TrackingBus, Navigator
+        try:
+            arena=Arena(args.navigate,clearance_mm(*args.footprint))
+            scales=(1.,1.,1.) if args.profile=="preview" else load_scales(args.profile)
+            x,y,z,a=args.laser or (0.,0.,0.,0.)
+            if not all(map(math.isfinite,(x,y,z,a))) or math.hypot(x,y)>args.footprint[0]:
+                raise ValueError("请核对雷达外参及外廓半径")
+            mount=(x/1000,y/1000,math.radians(a))
+        except (KeyError,TypeError,ValueError,OSError) as exc:
+            p.error(str(exc))
+        mode="navigate"
+        load_navigation_map(arena)
+    elif args.footprint or args.laser or args.profile!="preview":
+        p.error("--footprint、--laser、--profile 仅用于 --navigate")
     if args.survey:
         if not args.live or args.agent or args.observe or args.cloud or args.mcp:
             p.error("--survey 仅与 --live 离线点动配合使用")
@@ -836,6 +932,16 @@ def main():
         node=rclpy.create_node("web_bridge")
         attach_ros(node)
         threading.Thread(target=rclpy.spin,args=(node,),daemon=True).start()
+    elif args.navigate:
+        bus=TrackingBus(arena,scales,mount,args.reverse_scan) if args.live else Simulation()
+        adapter=DashboardControl(bus,offline,Navigator(bus,arena))
+        if args.live:
+            from sensor_msgs.msg import CompressedImage,Image
+            from rclpy.qos import qos_profile_sensor_data
+            if args.raw:
+                bus.node.create_subscription(Image,IMAGE_TOPIC,bridge.on_image,qos_profile_sensor_data)
+            else:
+                bus.node.create_subscription(CompressedImage,cam_topic,bridge.on_jpeg,qos_profile_sensor_data)
     elif args.survey:
         adapter=DashboardControl(SurveyBus(clearance),survey_plan)
         attach_ros(adapter.bus.node)
