@@ -62,6 +62,36 @@ def decode(data):
     return item
 
 
+def fault_hint(item):
+    """Describe observed encoder activity, without inferring motor power or motion."""
+    if item['cause'] == 'SPEED_SPIKE':
+        return '原始轮速尖峰，核对采样间隔和触发轮的单周期编码器增量。'
+    if 'nz_400ms' not in item:
+        return '缺少四轮历史。step_dH 只覆盖触发周期，无法区分单轮和多轮低反馈。'
+    first = item['first']
+    wheel = int(first[1]) - 1
+    nz, net = item['nz_400ms'], item['dH_400ms']
+    if any(n > 40 or (n == 0 and d != 0) for n, d in zip(nz, net)):
+        return '历史计数字段不一致，保留原始快照核查。'
+    silent = [f'M{i+1}' for i, n in enumerate(nz) if not n]
+    lines = []
+    if not any(nz):
+        lines.append('最近 40 个周期四路均无非零增量。核对各轮指令、驱动供电、机械阻力及编码器。')
+    elif silent:
+        lines.append('最近 40 个周期无非零增量的通道为 ' + '、'.join(silent) + '。')
+    if nz[wheel]:
+        if net[wheel] == 0:
+            lines.append(f'{first} 有非零增量，正负抵消后净计数为零。')
+        else:
+            lines.append(f'{first} 有非零增量，核对低反馈期间的计数方向和速度。')
+    elif len(silent) == 1:
+        lines.append(f'优先检查 {first} 的编码器、接线、机械阻力和驱动输出。')
+    near = [f'M{i+1}' for i, ms in enumerate(item['stall_ms']) if ms >= 350]
+    if near:
+        lines.append('低反馈累计至少 350 ms 的通道为 ' + '、'.join(near) + '。')
+    return ''.join(lines)
+
+
 class Recorder:
     def __init__(self, file):
         self.file = file
@@ -124,6 +154,10 @@ class Recorder:
             print(f'收到 {ip} 的 Wi-Fi 诊断包。',flush=True)
         self.last_udp = time.monotonic()
         self.log(**item, source=ip)
+        if item['event'] == 'wheel_status':
+            counts = item.get('dH', '未上报')
+            print(f"UDP {ip} {item['reason']}  开机 {item['uptime_ms']} ms  "
+                  f"本次信标 M1~M4 净增量={counts}", flush=True)
         if item['event']=='wheel_fault' and (ip,item)!=self.fault:
             self.fault = (ip,item)
             # A spike trips before target calculation. Zero in this field is a sentinel.
@@ -134,20 +168,9 @@ class Recorder:
                   f"  低反馈={item['low_ms']} ms  采样={item['dt_us']} μs\n"
                   f"prior_pwm={item['prior_pwm']}  step_dH={item['step_dH']}",flush=True)
             if 'stall_ms' in item:
-                wheel = int(item['first'][1]) - 1
-                others = item['stall_ms'][:wheel] + item['stall_ms'][wheel+1:]
-                moving_others = [d for i,d in enumerate(item['dH_400ms']) if i != wheel and d]
                 print(f"M1~M4 堵转累计={item['stall_ms']} ms  滤波轮速={item['filt_mm_s']} mm/s\n"
                       f"近 400ms 计数合计={item['dH_400ms']}  非零周期数={item['nz_400ms']}",flush=True)
-                if max(others, default=0) >= 350:
-                    print('其余轮堵转累计也接近触发值：更像整车受阻或驱动电源异常。'
-                          '核对 VM 电源、车轮是否被卡住，再逐轮手转核实编码器。',flush=True)
-                elif moving_others:
-                    print('其余轮近 400ms 有计数而触发轮无：优先按 MOTOR_CHECK.md 排查触发轮'
-                          '的接线、滚子阻力、编码器与驱动输出。',flush=True)
-                elif item['dH_400ms'][wheel]:
-                    print('触发轮有微弱计数但滤波轮速不足：该轮受阻或驱动无力，'
-                          '重点查机械阻力与驱动输出。',flush=True)
+            print(fault_hint(item), flush=True)
 
     def report(self, ros, udp):
         now = time.monotonic()

@@ -1,5 +1,7 @@
 """Parse wheel_fault / wheel_status UDP lines from old and extended firmware."""
+import io
 import sys
+from contextlib import redirect_stdout
 import unittest
 from pathlib import Path
 
@@ -37,6 +39,43 @@ class Decode(unittest.TestCase):
         self.assertNotIn('dH', item)
         item = wl.decode(b'wheel_status uptime_ms=12345 reason=READY dH=3,-2,4,0')
         self.assertEqual(item['dH'], [3, -2, 4, 0])
+
+    def test_single_and_multiple_quiet_channels(self):
+        item = wl.decode(self.NEW.encode())
+        self.assertIn('优先检查 M2', wl.fault_hint(item))
+        item.update(stall_ms=[395, 410, 0, 0], dH_400ms=[0, 0, 5, -6], nz_400ms=[0, 0, 3, 4])
+        hint = wl.fault_hint(item)
+        self.assertIn('M1、M2', hint)
+        self.assertNotIn('四路均无', hint)
+        item.update(dH_400ms=[0]*4, nz_400ms=[0]*4)
+        self.assertIn('四路均无', wl.fault_hint(item))
+
+    def test_activity_with_zero_or_nonzero_net(self):
+        item = wl.decode(self.NEW.encode())
+        item['nz_400ms'][1] = 10
+        self.assertIn('正负抵消', wl.fault_hint(item))
+        item['dH_400ms'][1] = 13
+        hint = wl.fault_hint(item)
+        self.assertIn('M2 有非零增量', hint)
+        self.assertNotIn('无非零增量', hint)
+        item['nz_400ms'][1] = 0
+        self.assertIn('不一致', wl.fault_hint(item))
+
+    def test_spike_and_legacy_do_not_infer_stall(self):
+        self.assertIn('只覆盖触发周期', wl.fault_hint(wl.decode(self.OLD.encode())))
+        item = wl.decode(self.NEW.replace('LOW_OR_REVERSE', 'SPEED_SPIKE').encode())
+        self.assertIn('尖峰', wl.fault_hint(item))
+        self.assertNotIn('低反馈', wl.fault_hint(item))
+
+    def test_live_beacon_and_repeated_snapshot(self):
+        log, terminal = io.StringIO(), io.StringIO()
+        rec = wl.Recorder(log)
+        with redirect_stdout(terminal):
+            for packet in (self.NEW, self.NEW, 'wheel_status uptime_ms=800000 reason=FEEDBACK dH=0,17,0,0'):
+                rec.packet(packet.encode(), '127.0.0.1')
+        self.assertEqual(terminal.getvalue().count('优先检查 M2'), 1)
+        self.assertIn('[0, 17, 0, 0]', terminal.getvalue())
+        self.assertEqual(len(log.getvalue().splitlines()), 3)
 
     def test_garbage(self):
         self.assertIsNone(wl.decode(b'not a diagnostic line'))
