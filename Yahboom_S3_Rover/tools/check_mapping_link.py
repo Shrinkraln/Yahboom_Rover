@@ -40,7 +40,7 @@ def scan_layout(data, fields=None):
         offset += count*4
     if len(data)-offset > 3:
         return "trailing_bytes", stamp
-    if data[16:15+size] != b"laser_frame" or lengths != [361, 0]:
+    if data[16:15+size] != b"laser_frame" or lengths not in ([361, 0], [721, 0]):
         return "other_layout", stamp
     return "expected", stamp
 
