@@ -134,12 +134,18 @@ source /opt/ros/humble/setup.bash
 
 | 工具 | 用途 |
 |---|---|
-| propose(text) | 请求单步提案，返回动作、Twist 和一次性 token |
+| propose(text) | 请求单步提案，返回动作、Twist 和一次性 token。--cloud 时由云端模型翻译 |
 | execute(token) | 核准提案后发送，过期或重复调用拒绝 |
 | status() | 读取保护原因、最近回波、里程计和相机更新情况 |
 | stop() / emergency_stop() | 取消并发零速 / 锁定急停 |
 | camera_snapshot() | 向调用客户端返回 1.5 秒内 JPEG。客户端可能把图像发至其模型 |
+| places() | 列出地图中的地点名、别名与坐标（导航模式） |
+| preview_route(place 或 x,y) | 从当前车位规划路线，返回一次性 token，不动车 |
+| navigate(token) | 确认并执行已预览的路线，行驶中由 MCP 侧心跳维持，stop 可中断 |
+| detect_objects() | 对最新相机帧运行本地检测模型，返回目标列表，不依赖云端 |
 
-请在 MCP 客户端对 execute 启用人工确认。令牌用于绑定提案，不能鉴别操作者。ROS 域内其他发布者仍能向 /cmd_vel 发指令。使用隔离可信的局域网，不向公网开放 Agent 或图传服务。
+本地检测默认关闭：把 YOLOv8 导出格式 ONNX 放到 `models/yolov8n.onnx` 或用环境变量 `ROVER_DETECT_MODEL` 指定路径，阈值可用 `ROVER_DETECT_CONF`、`ROVER_DETECT_NMS` 调整。离线演示和测试用 `ROVER_DETECT_STUB="person 0.9 0 0 .5 .5"` 注入固定结果，模拟模式自带合成相机帧（`ROVER_SIM_CAMERA=0` 关闭）。导航模式与 MCP 可同时启用：`web_bridge.py --navigate 地图目录 --footprint R M --mcp`，模拟或加 `--live` 实车均可。自然语言导航走客户端编排（路线 A）：参考客户端 `tools/nl_agent.py` 启动服务端并让云端模型规划工具序列（places → preview_route → 人工确认 → navigate），移动类工具执行前强制确认。
+
+请在 MCP 客户端对 execute 与 navigate 启用人工确认。令牌用于绑定提案，不能鉴别操作者。ROS 域内其他发布者仍能向 /cmd_vel 发指令。使用隔离可信的局域网，不向公网开放 Agent 或图传服务。
 
 详细接口、状态码、标定与限制见 [联调检查](docs/BRINGUP.md)。测试和源码版本见 [验证记录](docs/VERIFY.md)。

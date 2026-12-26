@@ -60,6 +60,30 @@ bash tools/navigate.sh "$D" "$R" "$M" --live --laser "$X" "$Y" "$Z" "$A"
 - 预览仅原浏览器可以确认。控制页断开、心跳超过 0.8 秒未更新、里程计跳变、车头偏转超过 15° 或未向目标前进都会中止。急停锁存后按原固件流程现场检查。软件停车仍依赖通信和主控保护。
 - 雷达与底图吻合不足时，先检查起点、车头、外参、地图目录和纸箱是否移动。全周回波仍需满足原有 12 扇区覆盖。底图范围内至少 10 束且至少 35% 的有效回波应靠近已知障碍，匹配方向需有足够角度跨度。这些是首版检查阈值，尚未实车标定。
 
+## MCP 接入（浏览器之外的控制端）
+
+导航模式可与 MCP 同时启用，网页与 MCP 共用同一份路线状态：同一时间只允许一个客户端持有已确认的路线。
+
+```bash
+# 模拟（与看板同进程，看板仍在 5000/5001 端口）
+.venv/bin/python stage3/final/web_bridge.py --navigate "$D" --footprint 200 50 --mcp
+# 实车：在末尾追加 --live --laser X Y Z A，其余要求与第 3 节相同
+```
+
+MCP 工具按顺序使用：`places()` 列出可导航地点；`preview_route(place=…)` 或 `preview_route(x=…, y=…)` 规划并返回一次性 token；确认后调用 `navigate(token)`，阻塞至到达、故障或 stop。行驶期间网关内部的心跳线程代替浏览器心跳，预览超过 10 秒或执行出错都要重新选点。`stop()` / `emergency_stop()` 随时可用。检测工具 `detect_objects()` 对最新相机帧运行本地模型（`host/detect.py`，模型与阈值配置见根 README），结果同时写入看板事件链；未配置模型时返回 available=False，不影响导航。云端 AI 走原有 `propose`/`execute`（--cloud 模式）以及客户端自行把 `camera_snapshot()` 图像发给多模态模型。
+
+自然语言导航用参考客户端（路线 A，云端模型负责编排工具序列，移动前强制人工确认）：
+
+```bash
+export ROVER_API_BASE='https://…/v1' ROVER_MODEL='…' ROVER_API_KEY='…'
+.venv/bin/python tools/nl_agent.py --server .venv/bin/python \
+    stage3/final/web_bridge.py --navigate "$D" --footprint 200 50 --mcp
+```
+
+交互输入如「去近点」「左移 200 毫秒」「看看周围有什么」；`navigate`/`execute` 执行前
+逐次确认，急停关键词直接走确定路径。非交互终端（脚本/无人值守）需显式 `--yes`。
+模块接口清单见 [INTERFACES.md](INTERFACES.md)。
+
 ## 离线回归
 
 ```bash
