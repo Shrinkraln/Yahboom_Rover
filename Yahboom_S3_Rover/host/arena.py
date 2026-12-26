@@ -4,7 +4,9 @@ import math
 START = .8
 START_YAW = math.pi / 2
 SIDE = 2.
-SIZE = 40
+EDGE = .20
+SIZE = 100
+GRID_SIZES = (40, SIZE)
 RES = SIDE/SIZE
 
 
@@ -27,16 +29,21 @@ def transform_origin(transform, geometry):
     return x+c*ox-s*oy, y+s*ox+c*oy, a+yaw, res
 
 
+def scan_geometry(msg):
+    n = len(msg.ranges)
+    return n in (361, 721) and math.isclose(msg.angle_increment, math.tau/(n-1), abs_tol=1e-5)
+
+
 def reverse_x3(msg, reverse=True):
     """For the clockwise X3, check whether to switch to ROS order (-pi to +pi).
 
-    Index 180 stays forward. Only raw MCU sweeps use this conversion, never
+    The middle ray stays forward. Only raw MCU sweeps use this conversion, never
     /mapping_scan or map-frame hits. Do not mutate shared subscriber data.
     """
-    return (reverse and len(msg.ranges) == 361
+    return (reverse and len(msg.ranges) in (361, 721)
             and getattr(getattr(msg, "header", None), "frame_id", "") == "laser_frame"
             and math.isclose(msg.angle_min, -math.pi, abs_tol=1e-4)
-            and math.isclose(msg.angle_increment, math.pi/180, abs_tol=1e-5))
+            and scan_geometry(msg))
 
 
 def add_scan_direction(parser):

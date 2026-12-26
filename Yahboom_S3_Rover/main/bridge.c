@@ -54,7 +54,7 @@ static void frames(void)
     FRAME(laser.header.frame_id,"laser_frame");
     laser.angle_min=-3.14159265f;
     laser.angle_max=3.14159265f;
-    laser.angle_increment=laser.angle_max/180;
+    laser.angle_increment=laser.angle_max/(X3_TURN/2);
     laser.range_min=0.05f;
     laser.range_max=12;
     laser.ranges.data=sweep.ranges;

@@ -15,7 +15,7 @@ source /opt/ros/humble/setup.bash
 export ROS_DOMAIN_ID=20
 ```
 
-首次安装依赖。40 × 40 的代价图只需 NumPy，旧大图回放和探索脚本还用 SciPy。
+首次安装依赖。100 × 100 的代价图只需 NumPy，旧大图回放和探索脚本还用 SciPy。
 
 ```bash
 sudo apt install ros-humble-slam-toolbox ros-humble-nav2-map-server ros-humble-tf2-ros python3-scipy python3-numpy
@@ -45,7 +45,7 @@ read -rp "输入实测 R M（mm），空格分隔 " R M
 
 **保存与清理**
 
-- SLAM 保留全视野 /map 辅助匹配，启动时把车心锁定在 (0.8, 0.8) m，车头沿 +Y（航向角 90°）。场地左下角是原点，+X 向右，+Y 向上。车体系仍为前方 +x、左方 +y。起点归零的里程计 (u, v, θ) 对应场地 (0.8 − v, 0.8 + u, θ + 90°)。/survey/map 沿 map 的 x、y 轴各保留 [0, 2) m，分辨率 5 cm。底图扩展后裁剪位置不随车移动。/survey/hits 只发布框内投影点，/scan、/mapping_scan 保留全周。
+- SLAM 保留全视野 /map 辅助匹配，启动时把车心锁定在 (0.8, 0.8) m，车头沿 +Y（航向角 90°）。场地左下角是原点，+X 向右，+Y 向上。车体系仍为前方 +x、左方 +y。起点归零的里程计 (u, v, θ) 对应场地 (0.8 − v, 0.8 + u, θ + 90°)。/survey/map 沿 map 的 x、y 轴各保留 [0, 2) m，分辨率 2 cm。底图扩展后裁剪位置不随车移动。/survey/hits 只发布框内投影点，/scan、/mapping_scan 保留全周。
 - 启动 `bash tools/map.sh` 开始新图，默认用 preview 及零安装偏移。运行中不自动写盘。停车后在建图终端按 Ctrl+C，等「本轮已保存」再退出。每轮独立目录内的 map.npz 同时包含 grid、cost、origin、radius 和 saved_unix，另有静态 map.pgm、map.yaml。需要额外副本时可在运行中执行 `bash tools/map.sh save`。保存的是栅格，不能恢复 SLAM 位姿图或重定位。
 - 代价图是本项目的预览节点，使用 nav_msgs/OccupancyGrid。未知为 -1，空地为 0，膨胀为 1～99，障碍为 100。默认 0.30 m 线性膨胀仅用于观察，未测车体安全半径。与 MCU 的 0.20 m 保护相互独立。叠加视图使用整圈时间戳对应的雷达 TF。地图、雷达和叠加都只显示固定 2 m 方框。检查全周原始数据用 tools/check_scan.py。结构和周期正常、有效点达到 90 但有缺失扇区的扫描可参与建图，点动仍要求全部 12 个扇区有效。
 - 临时回波在后续累计 5 秒有效观测后过期，间隔超过 0.55 秒不累计。可执行 `ros2 service call /rover/clear_dynamic std_srvs/srv/Trigger '{}'` 清除临时层。新回波可立即重新标记。SLAM 已写入底图的物体仍会显示，采图时尽量移开临时杂物。
@@ -135,7 +135,7 @@ check_scan.py 持续显示最近点和角度，用 Ctrl+C 结束。calibrate.py 
 ```
 
 - 若 probe 也打印 `sequence size exceeds remaining buffer`，本次警告在没有小车订阅时就能复现。检查同域节点、不同 ROS 版本、工作空间叠加与中间件。不能仅凭这行文字断定雷达丢包或队列已满。若只出现在 check，也要结合具体报错和帧统计判断。
-- 对本车 Humble /scan，先接收原始序列化帧，检查 CDR 头、laser_frame、361 个 ranges 和空或 361 个 intensities 的长度后再解码。格式异常会标记无效并拒收该轮。未到达回调的坏帧无法直接计数，仍须看接收间隔。这个检查针对本车固定接口。
+- 对本车 Humble /scan，先接收原始序列化帧，检查 CDR 头、laser_frame、361 或 721 个 ranges 和空或等长 intensities 的长度后再解码。格式异常会标记无效并拒收该轮。未到达回调的坏帧无法直接计数，仍须看接收间隔。这个检查针对本车固定接口。
 - 校准订阅使用 BEST_EFFORT、VOLATILE、KEEP_LAST，/odom、/scan、/car/status 的深度分别为 8、5、6。每次静态检查和每次动作单独建立有界缓存，分别最多存 3600、1800、1800 条摘要。若覆盖当前窗口数据则重测，不拼接旧数据。该机制不缓存运动命令。
 - 如警告在输入时插入文字，先停止点动并保存终端输出。看到 `x+ 0/3` 表示前进方向还没有合格样本，输入 x+ 只启动记录。检查同时保留近障、单发布者、底盘静止和超时约束。
 
@@ -149,7 +149,7 @@ check_scan.py 持续显示最近点和角度，用 Ctrl+C 结束。calibrate.py 
 | MCU 上报 | 每次心跳间的 `scan_diag attempts`、`stale`、`max_wait_ms`、`max_call_ms` | 分别为尝试发送数、超龄丢弃数、圈结束到发起发送的最大等待、发布调用最大耗时。若尝试明显少于圈数，检查任务阻塞和会话重连。只保留最新一圈，覆盖旧帧不计入 stale |
 | 电脑接收 | `/scan frames`、最大间隔、接收时帧龄 | 若 MCU 尝试正常而回调偏少，保留同段 `link_diag`、Agent 日志及反序列化警告，排查传输、Agent 和 ROS 订阅端。`pub_err` 第三项对应 /scan |
 
-新版固件每次处理完订阅就检查新扫描，/scan 优先于 /odom，同一轮最多发一次可靠消息。/odom 和诊断用的 /imu 目标从 50 调为 20 Hz，/car/status 保持 10 Hz。可靠发布等待确认的配置从 3 调为 12 ms。未改变 100 Hz 底盘控制、361 点格式、话题 QoS 和本地保护。若看到 `/odom` 约 20 Hz，符合新配置。
+新版固件每次处理完订阅就检查新扫描，/scan 优先于 /odom，同一轮最多发一次可靠消息。/odom 和诊断用的 /imu 目标从 50 调为 20 Hz，/car/status 保持 10 Hz。可靠发布等待确认的配置从 3 调为 12 ms。未改变 100 Hz 底盘控制、话题 QoS 和本地保护。若看到 `/odom` 约 20 Hz，符合新配置。
 
 时间戳为扫描开始时刻。接收时帧龄包含一圈采集时间、排队、传输、回调等待和两端时钟偏差。检查结束时还要加上末帧接收后的等待。时间戳前跳可能是中间缺帧，回退则检查乱序、重新建连或对时。若 /odom 和 /scan 扣掉采集时间后都持续有相近偏差，再检查对时。最大接收间隔与相邻时间戳间隔限值为 /odom 0.35 秒、/scan 0.45 秒，/car/status 只检查接收间隔 0.45 秒。/odom 和 /scan 结束时末帧帧龄均须在 −0.1 到 0.6 秒内。未通过时不要行驶或建图。
 

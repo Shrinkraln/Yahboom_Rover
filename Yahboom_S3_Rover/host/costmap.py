@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from arena import START, SIZE, RES, transform_origin
+from arena import START, SIDE, SIZE, RES, transform_origin
 
 
 TOPIC = "/global_costmap/costmap"
@@ -25,10 +25,12 @@ def cells(x, y, origin):
 
 def crop(data, geometry, origin):
     """Sample the full SLAM map at fixed world cell centres, even after expansion."""
-    row, col = np.indices((SIZE, SIZE))
-    x, y = cells(origin[0]+(col+.5)*RES, origin[1]+(row+.5)*RES, geometry)
+    res = origin[3]
+    n = round(SIDE/res)
+    row, col = np.indices((n,n))
+    x, y = cells(origin[0]+(col+.5)*res, origin[1]+(row+.5)*res, geometry)
     keep = (x >= 0) & (y >= 0) & (x < data.shape[1]) & (y < data.shape[0])
-    result = np.full((SIZE, SIZE), -1, dtype=np.int8)
+    result = np.full((n,n), -1, dtype=np.int8)
     result[keep] = data[y[keep], x[keep]]
     return result
 
@@ -220,7 +222,7 @@ def run(args):
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
         if origin is None:
             origin = (0., 0., 0., RES)
-            print(f"锁定起点 map ({START:.2f}, {START:.2f})，40 × 40 格", flush=True)
+            print(f"锁定起点 map ({START:.2f}, {START:.2f})，{SIZE} × {SIZE} 格，{RES:.3f} m/格", flush=True)
         cropped = crop(data, geometry, origin)
         if not np.any(cropped >= 0):
             return

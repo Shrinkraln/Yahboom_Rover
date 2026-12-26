@@ -56,8 +56,8 @@ def stamp(msg):
 
 def scan_stats(msg):
     valid = [(i, r) for i, r in enumerate(msg.ranges) if .05 <= r <= 12]
-    complete = (msg.header.frame_id == "laser_frame" and len(msg.ranges) == 361
-                and len(valid) >= 90 and len({(i % 360)//30 for i, _ in valid}) == 12
+    complete = (msg.header.frame_id == "laser_frame" and len(msg.ranges) in (361, 721)
+                and len(valid) >= 90 and len({(i % (len(msg.ranges)-1))*12//(len(msg.ranges)-1) for i, _ in valid}) == 12
                 and .06 <= msg.scan_time <= .32)
     return complete, min((r for _, r in valid), default=math.inf)
 
@@ -251,7 +251,9 @@ def check_scan_cdr(raw):
     if size != len(b"laser_frame\0") or raw[16:16+size] != b"laser_frame\0":
         raise ValueError("CDR frame_id 长度或名称异常")
     pos = 16 + ((size+3) & ~3) + 7*4
-    for name, allowed in (("ranges", (361,)), ("intensities", (0,361))):
+    count = 0
+    for name in ("ranges", "intensities"):
+        allowed = (361, 721) if name == "ranges" else (0, count)
         if pos+4 > len(raw):
             raise ValueError(f"CDR 缺 {name} 长度，收到 {len(raw)} B")
         count = u32.unpack_from(raw, pos)[0]

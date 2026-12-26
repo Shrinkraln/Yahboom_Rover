@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from calibrate import check_scan_cdr, delta, pose, stamp, summarize, wrap
-from arena import anchor, add_scan_direction, reverse_x3
+from arena import anchor, add_scan_direction, reverse_x3, scan_geometry
 
 
 def load_scales(profile):
@@ -161,8 +161,8 @@ def orient_scan(msg, reverse=True):
 def usable_for_mapping(msg):
     # A sector with no returns stays unknown. Motion still requires scan_stats()
     # and the independent MCU interlock, including all twelve sectors.
-    return (msg.header.frame_id == "laser_frame" and len(msg.ranges) == 361
-            and .06 <= msg.scan_time <= .32 and .017 < msg.angle_increment < .018
+    return (msg.header.frame_id == "laser_frame" and scan_geometry(msg)
+            and .06 <= msg.scan_time <= .32
             and sum(.05 <= r <= 12 for r in msg.ranges) >= 90)
 
 
@@ -259,8 +259,7 @@ def main():
             if not -.10 <= at-ts <= .55:
                 warn("scan_age", f"丢弃 /scan，帧龄 {at-ts:.3f}s")
             return
-        if (msg.header.frame_id != "laser_frame" or len(msg.ranges) != 361
-                or not .017 < msg.angle_increment < .018
+        if (msg.header.frame_id != "laser_frame" or not scan_geometry(msg)
                 or (last_scan is not None and ts <= last_scan)):
             warn("scan", f"丢弃无效或乱序 /scan，帧龄 {at-ts:.3f}s，点数 {len(msg.ranges)}")
             return

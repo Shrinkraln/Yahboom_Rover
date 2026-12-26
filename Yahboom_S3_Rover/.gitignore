@@ -16,3 +16,5 @@ stage3/final/logs/
 # Local ground measurements, calibration and maps
 /calibration_local/
 /maps_local/
+
+/photos_local/

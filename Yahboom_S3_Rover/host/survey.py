@@ -3,7 +3,7 @@ import math
 import time
 
 from calibrate import scan_stats, stamp
-from arena import START, SIDE, SIZE, RES, survey_pose
+from arena import START, SIDE, GRID_SIZES, survey_pose
 from control import RosBus, ZERO, offline
 
 
@@ -43,11 +43,12 @@ def segment(x, y, yaw, velocity, clearance):
 
 def check_path(area, pose, odom, scan, velocity, clearance):
     i = area.info
-    if (area.header.frame_id != "map" or (i.width,i.height) != (40,40)
-            or len(area.data) != 1600 or not abs(i.resolution-.05) < 1e-6
+    if (area.header.frame_id != "map" or i.width not in GRID_SIZES or i.height != i.width
+            or len(area.data) != i.width**2 or not abs(i.resolution-SIDE/i.width) < 1e-6
             or not abs(i.origin.orientation.w-1) < 1e-5
             or not math.hypot(i.origin.position.x,i.origin.position.y) < 1e-6):
         raise ValueError("缺少固定 2 m 建图区域")
+    size, res = i.width, SIDE/i.width
     x, y, a = xy_heading(pose, "map")
     u, v, b = survey_pose(*xy_heading(odom, "odom"))
     if math.hypot(x-u,y-v) > .12 or math.cos(a-b) < math.cos(math.radians(15)):
@@ -59,7 +60,7 @@ def check_path(area, pose, odom, scan, velocity, clearance):
         raise ValueError("全周雷达覆盖异常或净空不足")
     for j in range(6):
         px, py = x+(ex-x)*j/5, y+(ey-y)*j/5
-        cell = math.floor(py/RES)*SIZE + math.floor(px/RES)
+        cell = math.floor(py/res)*size + math.floor(px/res)
         if not 0 <= area.data[cell] <= 25:
             raise ValueError("预计中心路径尚未探明或已占据")
     # Distance from each mapped obstacle to the swept centre line, including
@@ -69,9 +70,9 @@ def check_path(area, pose, odom, scan, velocity, clearance):
     for k, value in enumerate(area.data):
         if value < 65:
             continue
-        ox, oy = (k%SIZE+.5)*RES-x, (k//SIZE+.5)*RES-y
+        ox, oy = (k%size+.5)*res-x, (k//size+.5)*res-y
         t = min(1., max(0., (ox*dx+oy*dy)/d2)) if d2 else 0.
-        if math.hypot(ox-t*dx, oy-t*dy) <= clearance+.036:
+        if math.hypot(ox-t*dx, oy-t*dy) <= clearance+res/math.sqrt(2):
             raise ValueError("底图障碍距预计路径过近")
 
 

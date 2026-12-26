@@ -18,7 +18,7 @@ static bool close_scan(Parser *p, int64_t now, Scan *out)
             if (m>0) {
                 out->minimum=fminf(m,out->minimum);
                 occupied++;
-                mask|=1u<<((i%360)/30);
+                mask|=1u<<((i%X3_TURN)/(30*X3_SCALE));
             }
         }
         out->sector_mask=mask;
@@ -63,8 +63,10 @@ ParseEvent x3_feed(Parser *p, uint8_t b, int64_t now, Scan *out)
         if (m<0.05f || m>12) continue;
         p->last_min=fminf(m,p->last_min);
         float a=start+step*i+atanf(21.8f*(155.3f-mm)/(155.3f*mm))*57.29577951f;
-        int deg=((int)ceilf(a)+360)%360;
-        int index=deg>180 ? deg-180 : deg+180;
+        // Quantize once, after the distance-dependent angle correction.
+        // No interpolation. A collision retains the nearer physical return.
+        int bin=((int)lroundf(a*X3_SCALE)+X3_TURN)%X3_TURN;
+        int index=bin>X3_TURN/2 ? bin-X3_TURN/2 : bin+X3_TURN/2;
         float *slot=&p->ranges[index];
         if (!*slot || *slot>m) *slot=m;
     }

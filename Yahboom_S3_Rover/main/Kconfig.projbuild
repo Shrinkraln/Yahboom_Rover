@@ -7,6 +7,9 @@ menu "Yahboom rover"
         config ROVER_V2
             bool "WiFi demo - 2 motors / differential only"
     endchoice
+    config ROVER_X3_HALF_DEGREE
+        bool "X3 half-degree angular bins (721 LaserScan slots)"
+        default y
     config ROVER_ENABLE
         bool "Allow wheel PWM after checks and zero Twist"
         default n

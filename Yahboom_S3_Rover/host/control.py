@@ -141,6 +141,13 @@ class Controller:
                 raise ValueError("提案过期")
             self.generation+=1
             version=self.generation
+        return self._execute_plan(p,version)
+
+    def _send_motion(self,v):
+        self.bus.send(v)
+
+    def _execute_plan(self,p,version):
+        """Run one bounded pulse under the existing cancellation generation."""
         sent=0
         try:
             start=self.clock()
@@ -173,7 +180,7 @@ class Controller:
                             raise ValueError("MCU 停车 "+s["reason"])
                         if now-active_at>=p.ms/1000:
                             break
-                        self.bus.send(p.vector())
+                        self._send_motion(p.vector())
                         sent+=1
                 time.sleep(.05 if active_at is None else max(0,min(.05,active_at+p.ms/1000-self.clock())))
         finally:
@@ -229,7 +236,14 @@ class RosBus:
         for cls,name,cb in [(UInt32,"/car/status",self.update),
                             (CompressedImage,os.getenv("JPEG_TOPIC","/espRos/esp32camera"),self.camera),
                             (LaserScan,os.getenv("SCAN_TOPIC","/scan"),self.laser),(Odometry,os.getenv("ODOM_TOPIC","/odom"),self.pose)]:
-            self.node.create_subscription(cls,name,cb,qos_profile_sensor_data)
+            if cls is LaserScan and name == "/scan":
+                from map_tf import CheckedScan
+                from rclpy.serialization import deserialize_message
+                checked = CheckedScan(deserialize_message, cls, cb,
+                    lambda _, text: self.node.get_logger().warning(text))
+                self.node.create_subscription(cls,name,checked,qos_profile_sensor_data,raw=True)
+            else:
+                self.node.create_subscription(cls,name,cb,qos_profile_sensor_data)
         self.worker=threading.Thread(target=rclpy.spin,args=(self.node,),daemon=True)
         self.worker.start()
     def update(self,msg):
