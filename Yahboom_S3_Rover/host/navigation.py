@@ -1,5 +1,6 @@
 """Short-range holonomic navigation from a manually registered start pose."""
 import math
+import os
 import secrets
 import time
 from dataclasses import dataclass
@@ -119,6 +120,14 @@ class Simulation(DryBus):
         self.position = ORIGIN
         self.previous = ZERO
         self.at = time.monotonic()
+        self._jpeg = _demo_jpeg()
+
+    @property
+    def jpg(self):
+        # A fresh timestamp keeps snapshot() from declaring the demo frame stale.
+        if self._jpeg is None:
+            raise AttributeError("没有相机帧")
+        return time.monotonic(), self._jpeg
 
     def send(self, v):
         now = time.monotonic()
@@ -128,6 +137,24 @@ class Simulation(DryBus):
 
     def observe(self):
         return self.position, EMPTY
+
+
+def _demo_jpeg():
+    """合成演示帧：灰底白色方块。ROVER_SIM_CAMERA=0 或缺少 OpenCV 时禁用。
+
+    只用于离线演示本地检测链路，检测结果来自 StubDetector，不代表真实画面。
+    """
+    if os.getenv("ROVER_SIM_CAMERA", "1") == "0":
+        return None
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    frame = np.full((240, 320, 3), 200, np.uint8)
+    frame[60:180, 100:220] = 255
+    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return buf.tobytes() if ok else None
 
 
 @dataclass(frozen=True)
@@ -175,8 +202,14 @@ class Navigator(Controller):
                 self.ticket = self.owner = None
                 self.path = []
                 self.note = "预览已过期，请重新选点"
-            return dict(super().status(), clearance=self.arena.clearance,
-                        nav=dict(path=self.path, running=self.running, note=self.note))
+            status = dict(super().status(), clearance=self.arena.clearance,
+                          nav=dict(path=self.path, running=self.running, note=self.note))
+            try:
+                pos, _ = self.bus.observe()
+                status["pose"] = list(pos)
+            except ValueError:
+                pass    # 位姿源异常时如实缺省，不阻塞状态查询
+            return status
 
     def preview(self, sid, data):
         with self.lock:

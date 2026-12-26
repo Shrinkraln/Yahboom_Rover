@@ -885,7 +885,7 @@ def main():
         p.error("--agent requires --live and owns the instruction path, omit --cloud and --mcp")
     mode="agent" if args.agent else ("live" if args.live else "sim")+("-cloud" if args.cloud else "-offline")
     if args.navigate:
-        if (args.survey or args.agent or args.observe or args.cloud or args.mcp or not args.footprint
+        if (args.survey or args.agent or args.observe or args.cloud or not args.footprint
                 or args.live and (not args.laser or SCAN_TOPIC!="/scan" or ODOM_TOPIC!="/odom")):
             p.error("导航需 --footprint R M，实车另需 --live --laser X Y Z A 和原始 /scan、/odom，不能混用其他模式")
         from route import Arena
@@ -955,7 +955,7 @@ def main():
         if args.mcp:
             from gateway import main_mcp
             threading.Thread(target=server.serve_forever,daemon=True).start()
-            main_mcp(adapter)
+            main_mcp(adapter, emit=event)
         else:
             server.serve_forever()
     except KeyboardInterrupt:
