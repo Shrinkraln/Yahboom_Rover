@@ -4,9 +4,10 @@ if ! command -v ros2 >/dev/null; then source /opt/ros/humble/setup.bash; fi
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-20}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "${1:-}" == save ]]; then
+    ros2 service call /rover/save_survey std_srvs/srv/Trigger '{}'
     mkdir -p "$root/maps_local"
     dir=$(mktemp -d "$root/maps_local/$(date +%Y%m%d-%H%M%S)-XXXXXX")
-    ros2 run nav2_map_server map_saver_cli -f "$dir/map" --ros-args -p save_map_timeout:=8.0
+    ros2 run nav2_map_server map_saver_cli -t /survey/map -f "$dir/map" --ros-args -p save_map_timeout:=8.0
     test -s "$dir/map.yaml" && test -s "$dir/map.pgm" || exit 1
     echo "已保存 $dir"
     exit 0

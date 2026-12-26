@@ -53,6 +53,7 @@ def main():
     buffer = Buffer()
     listener = TransformListener(buffer, node)
     scans = node.create_publisher(LaserScan, "/mapping_scan", qos_profile_sensor_data)
+    local = node.create_publisher(PoseWithCovarianceStamped, "/survey/odom", 1)
     poses = node.create_publisher(PoseWithCovarianceStamped, "/mapping_pose", 1)
 
     def tf(parent, child, at, x, y, z, yaw):
@@ -88,8 +89,13 @@ def main():
                 raise ValueError("里程计中断、复位或跳变，请停车检查后重新建图")
             current = integrate(current, last, raw, scales)
         last, last_time = raw, ts
-        dynamic.sendTransform(tf("odom", "base_footprint", msg.header.stamp,
-                                 current[0], current[1], 0., current[2]))
+        t = tf("odom", "base_footprint", msg.header.stamp, current[0], current[1], 0., current[2])
+        dynamic.sendTransform(t)
+        m = PoseWithCovarianceStamped()
+        m.header = t.header
+        m.pose.pose.position.x, m.pose.pose.position.y = current[:2]
+        m.pose.pose.orientation = t.transform.rotation
+        local.publish(m)
 
     def laser(msg):
         if not scan_stats(msg)[0] or not -.1 <= now()-stamp(msg) <= .55:

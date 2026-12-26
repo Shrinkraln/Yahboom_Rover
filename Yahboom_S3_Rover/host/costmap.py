@@ -1,4 +1,4 @@
-"""手推建图的代价预览、静态快照与地点索引。没有控制输出。"""
+"""起点固定 2 m 方形代价图、静态快照与地点索引。没有控制输出。"""
 import argparse
 import json
 import math
@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt
+
 
 TOPIC = "/global_costmap/costmap"
 
@@ -20,6 +20,24 @@ def cells(x, y, origin):
             np.floor((dy*c-dx*s)/res).astype(int))
 
 
+SIZE = 40
+RES = .05
+
+
+def crop(data, geometry, origin):
+    """Sample the full SLAM map at fixed world cell centres, even after expansion."""
+    row, col = np.indices((SIZE, SIZE))
+    x, y = cells(origin[0]+(col+.5)*RES, origin[1]+(row+.5)*RES, geometry)
+    keep = (x >= 0) & (y >= 0) & (x < data.shape[1]) & (y < data.shape[0])
+    result = np.full((SIZE, SIZE), -1, dtype=np.int8)
+    result[keep] = data[y[keep], x[keep]]
+    return result
+
+
+def in_square(x, y, origin):
+    return (x >= origin[0]) & (x < origin[0]+2) & (y >= origin[1]) & (y < origin[1]+2)
+
+
 def costs(grid, origin, hits, radius):
     occupied = grid >= 65
     h, w = grid.shape
@@ -29,16 +47,29 @@ def costs(grid, origin, hits, radius):
         occupied[y[keep], x[keep]] = True
     out = np.zeros_like(grid)
     if occupied.any():
-        metres = distance_transform_edt(~occupied) * origin[3]
+        if max(h,w) <= SIZE:
+            # Exact separable squared distances for the small survey grid.
+            # Avoid an ABI dependency on system SciPy for this path.
+            xs, ys = np.arange(w), np.arange(h)
+            dx = (xs[:,None]-xs)**2
+            dy = (ys[:,None]-ys)**2
+            row = np.where(occupied[:,None,:], dx, np.inf).min(axis=2)
+            metres = np.sqrt((row[None,:,:]+dy[:,:,None]).min(axis=1))*origin[3]
+        else:
+            from scipy.ndimage import distance_transform_edt
+            metres = distance_transform_edt(~occupied) * origin[3]
         out[:] = np.rint(99*np.maximum(0, 1-metres/radius))
         out[occupied] = 100
     out[grid < 0] = -1
     return out
 
 
-def snapshot(folder, grid, origin):
+def snapshot(folder, grid, origin, cost=None, radius=.30):
     tmp = folder / "pending.npz"
-    np.savez_compressed(tmp, grid=grid, origin=origin)
+    if cost is None:
+        cost = costs(grid, origin, [], radius)
+    np.savez_compressed(tmp, grid=grid, origin=origin, cost=cost, radius=radius,
+                        saved_unix=time.time())
     os.replace(tmp, folder / "map.npz")
 
 
@@ -114,23 +145,47 @@ def run(args):
     labels = node.create_publisher(String, "/mapping_places", qos)
     layer = Layer()
     grid = origin = None
-    dirty = False
+    recorded = None
     saved = -math.inf
     folder = args.folder
     print("地图目录", folder.resolve(), flush=True)
 
-    def base(msg):
-        nonlocal grid, origin, dirty
+    def message(data):
+        msg = OccupancyGrid()
+        msg.header.frame_id = "map"
+        msg.header.stamp = node.get_clock().now().to_msg()
         i = msg.info
-        if msg.header.frame_id != "map" or not i.width or not i.height or i.resolution <= 0:
+        i.height, i.width = data.shape
+        x, y, yaw, res = map(float, origin)
+        i.resolution = res
+        i.origin.position.x, i.origin.position.y = x, y
+        i.origin.orientation.z, i.origin.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+        msg.data.frombytes(data.tobytes())
+        return msg
+
+    def base(msg):
+        nonlocal grid, origin
+        i = msg.info
+        if node.count_publishers("/map") != 1 or msg.header.frame_id != "map" or not i.width or not i.height or i.resolution <= 0:
             return
         q, p = i.origin.orientation, i.origin.position
         geometry = (p.x, p.y, 2*math.atan2(q.z, q.w), i.resolution)
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
-        if geometry != origin or not np.array_equal(data, grid):
-            grid, origin, dirty = data.copy(), geometry, True
+        if origin is None:
+            # map_tf starts odom at the initial body centre, even if the MCU has
+            # nonzero counters. Freeze this transform once, never follow the car.
+            try:
+                t = buffer.lookup_transform("map", "odom", Time()).transform.translation
+            except TransformException:
+                return
+            origin = (t.x-1., t.y-1., 0., RES)
+            print(f"锁定起点 map ({t.x:.3f}, {t.y:.3f})，40 × 40 格", flush=True)
+        grid = crop(data, geometry, origin)
+        area.publish(message(grid))
 
     def scan(msg):
+        if origin is None:
+            return
         ts = Time.from_msg(msg.header.stamp)
         if not -.1 <= (node.get_clock().now()-ts).nanoseconds/1e9 <= .55:
             return
@@ -143,41 +198,60 @@ def run(args):
         if not valid.any():
             return
         a = msg.angle_min + np.flatnonzero(valid)*msg.angle_increment + 2*math.atan2(tf.rotation.z, tf.rotation.w)
-        layer.observe(ts.nanoseconds/1e9, (tf.translation.x+r[valid]*np.cos(a),
-                                         tf.translation.y+r[valid]*np.sin(a)))
+        x = tf.translation.x+r[valid]*np.cos(a)
+        y = tf.translation.y+r[valid]*np.sin(a)
+        keep = in_square(x, y, origin)
+        layer.observe(ts.nanoseconds/1e9, (x[keep], y[keep]))
+        # Retain only the latest projected sweep for the Dashboard.
+        points = np.column_stack((x[keep], y[keep], r[valid][keep]))
+        hits.publish(String(data=json.dumps(points.round(4).tolist())))
 
     def clear(request, response):
         layer.frames.clear()
         response.success, response.message = True, "已清空临时观测，后续回波会重新标记"
         return response
 
-    def save():
-        nonlocal dirty, saved
-        if dirty:
-            snapshot(folder, grid, origin)
-            dirty, saved = False, time.monotonic()
+    def render():
+        if recorded is not None:
+            return recorded
+        return costs(grid, origin, (p for _, p in layer.frames), args.radius)
+
+    def save(data=None):
+        nonlocal saved
+        if args.action == "record" and grid is not None:
+            snapshot(folder, grid, origin, render() if data is None else data, args.radius)
+            saved = time.monotonic()
+
+    def checkpoint(request, response):
+        if grid is None:
+            response.success, response.message = False, "尚无地图"
+        else:
+            target = folder / f"saved-{time.time_ns()}"
+            target.mkdir()
+            snapshot(target, grid, origin, render(), args.radius)
+            response.success, response.message = True, str(target.resolve())
+        return response
 
     def publish():
         if grid is None:
             return
+        data = render()
         if time.monotonic()-saved >= 10:
-            save()
-        msg = OccupancyGrid()
-        msg.header.frame_id = "map"
-        msg.header.stamp = node.get_clock().now().to_msg()
-        i = msg.info
-        i.height, i.width = grid.shape
-        x, y, yaw, res = map(float, origin)
-        i.resolution = res
-        i.origin.position.x, i.origin.position.y = x, y
-        i.origin.orientation.z, i.origin.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
-        msg.data.frombytes(costs(grid, origin, (p for _, p in layer.frames), args.radius).tobytes())
-        pub.publish(msg)
+            save(data)
+        pub.publish(message(data))
         labels.publish(String(data=json.dumps(places(folder), ensure_ascii=False)))
 
     if args.action == "replay":
         grid, origin = read_map(folder)
+        if args.recorded:
+            with np.load(folder / "map.npz", allow_pickle=False) as archive:
+                if "cost" not in archive:
+                    raise ValueError("旧快照没有代价层，请去掉 --recorded")
+                recorded = archive["cost"]
     else:
+        area = node.create_publisher(OccupancyGrid, "/survey/map", qos)
+        hits = node.create_publisher(String, "/survey/hits", qos_profile_sensor_data)
+        node.create_service(Trigger, "/rover/save_survey", checkpoint)
         folder.mkdir(parents=True, exist_ok=False)
         buffer = Buffer()
         listener = TransformListener(buffer, node)
@@ -202,6 +276,8 @@ if __name__ == "__main__":
     for action in ("record", "replay", "mark", "resolve"):
         p = sub.add_parser(action)
         p.add_argument("folder", type=Path)
+        if action == "replay":
+            p.add_argument("--recorded", action="store_true", help="原样回放含临时障碍的代价图")
         if action == "mark":
             p.add_argument("name")
             p.add_argument("x", type=float)

@@ -252,6 +252,8 @@ class RosBus:
             nearest_m=self.scan,xy_m=self.odom,
             camera_age_s=round(time.monotonic()-self.jpg[0],2) if self.jpg[0] else None)
     def send(self,v):
+        if tuple(v)!=ZERO and not getattr(self, "survey_guard", False) and self.node.count_publishers("/survey/map"):
+            raise ValueError("限域建图运行中，请切换到 --live --survey 模式")
         msg=self.Twist()
         msg.linear.x,msg.linear.y,msg.angular.z=map(float,v)
         self.vel.publish(msg)

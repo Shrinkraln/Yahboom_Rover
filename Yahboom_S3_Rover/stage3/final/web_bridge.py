@@ -349,6 +349,15 @@ class Bridge:
                 "data": base64.b64encode(bytes([(b + 128) & 0xFF for b in msg.data])).decode()}
             self.map_dirty = True
 
+    def on_hits(self, msg):
+        try:
+            points=json.loads(msg.data)
+            if isinstance(points,list) and len(points)<=361 and all(
+                    isinstance(p,list) and len(p)==3 and all(map(math.isfinite,p)) for p in points):
+                self.latest["survey_hits"]=points
+        except (TypeError,ValueError):
+            pass
+
     def on_scan(self, msg):
         if self._first["scan"]:
             self._first["scan"] = False
@@ -414,7 +423,7 @@ class Bridge:
         while True:
             t = time.time()
             # Only transmit a newly received sample. Repeating a cache hides dead sensors.
-            for key,period in (("pose",0.1),("scan",0.2)):
+            for key,period in (("pose",0.1),("scan",0.2),("survey_hits",0.2)):
                 raw=self.latest.get(key)
                 if raw is not None and previous.get(key) is not raw and t-self.sent_at.get(key,0)>=period:
                     payload=scan_view(raw,previous.get(key)) if key=="scan" else raw
@@ -530,7 +539,7 @@ def current():
         i=code&255
         s.update(status_code=code,reason=REASONS[i] if i<len(REASONS) else "UNKNOWN",
                  active=bool(code&256),four=bool(code&512),age=round(time.monotonic()-at,3))
-    return dict(s,mode=mode,group=group,camera=IMAGE_TOPIC if raw_camera else cam_topic,
+    return dict(s,mode=mode,group=group,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
                 encoder_200ms=bridge.wheels())
 
 def event(kind,**fields):
@@ -700,6 +709,8 @@ def attach_ros(node):
     if MAP_TOPIC=="/global_costmap/costmap":
         node.create_subscription(String,"/mapping_places",bridge.on_places,q)
     if mode=="observe" and replay_only: return
+    if mode in ("observe","survey"):
+        node.create_subscription(String,"/survey/hits",bridge.on_hits,qos_profile_sensor_data)
     for cls,topic,cb in [(PoseWithCovarianceStamped,POSE_TOPIC,bridge.on_amcl),
                          (Odometry,ODOM_TOPIC,bridge.on_odom),(LaserScan,SCAN_TOPIC,bridge.on_scan),
                          (Image,IMAGE_TOPIC,bridge.on_image) if raw_camera else (CompressedImage,cam_topic,bridge.on_jpeg)]:
@@ -734,6 +745,8 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--replay-only",action="store_true",help="只接收地图和地点，隔离实时传感器")
     p.add_argument("--observe",action="store_true",help="只读建图看板")
+    p.add_argument("--survey", nargs=2, type=int, metavar=("RADIUS_MM","MARGIN_MM"),
+                   help="2 m 限域点动，配合 --live，填写外廓半径和停车余量")
     p.add_argument("--live",action="store_true",help="connect to ROS and publish to hardware")
     p.add_argument("--cloud",action="store_true",help="use compatible cloud API instead of offline grammar")
     p.add_argument("--agent",action="store_true",help="external course Agent owns ROS instructions, requires --live")
@@ -746,6 +759,18 @@ def main():
     if args.agent and (not args.live or args.cloud or args.mcp):
         p.error("--agent requires --live and owns the instruction path, omit --cloud and --mcp")
     mode="agent" if args.agent else ("live" if args.live else "sim")+("-cloud" if args.cloud else "-offline")
+    if args.survey:
+        if not args.live or args.agent or args.observe or args.cloud or args.mcp:
+            p.error("--survey 仅与 --live 离线点动配合使用")
+        from survey import SurveyBus, clearance_mm, survey_plan
+        try:
+            clearance=clearance_mm(*args.survey)
+        except ValueError as exc:
+            p.error(str(exc))
+        mode="survey"
+        POSE_TOPIC,SCAN_TOPIC="/mapping_pose","/mapping_scan"
+        if MAP_TOPIC!="/global_costmap/costmap":
+            p.error("限域模式请取消 MAP_TOPIC 覆盖")
     if args.observe:
         if args.live or args.agent or args.cloud or args.mcp:
             p.error("--observe is read-only, omit control flags")
@@ -761,6 +786,9 @@ def main():
         node=rclpy.create_node("web_bridge")
         attach_ros(node)
         threading.Thread(target=rclpy.spin,args=(node,),daemon=True).start()
+    elif args.survey:
+        adapter=DashboardControl(SurveyBus(clearance),survey_plan)
+        attach_ros(adapter.bus.node)
     else:
         adapter=DashboardControl(RosBus() if args.live else DryBus(),translate if args.cloud else offline)
         if args.live: attach_ros(adapter.bus.node)

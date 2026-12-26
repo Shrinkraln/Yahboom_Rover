@@ -10,6 +10,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 from calibrate import scan_stats, stamp
+from survey import SurveyBus, clearance_mm
 from control import RosBus, Controller, offline, ZERO
 
 # Match the Dashboard's offline translation speed. A single pulse is 60 mm nominal.
@@ -68,16 +69,18 @@ def frontier(grid, res, start, yaw, clearance):
 
 
 class World:
+    map_topic = "/map"
     def __init__(self, node, clearance):
         from nav_msgs.msg import OccupancyGrid
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from sensor_msgs.msg import LaserScan
         from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
+        self.map_topic = "/survey/map"
         self.node = node
         self.clearance = clearance
         self.latest = {}
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        for name, cls, qos in (("/map", OccupancyGrid, map_qos),
+        for name, cls, qos in ((self.map_topic, OccupancyGrid, map_qos),
                                ("/mapping_pose", PoseWithCovarianceStamped, qos_profile_sensor_data),
                                ("/mapping_scan", LaserScan, qos_profile_sensor_data)):
             def save(msg, key=name):
@@ -86,7 +89,7 @@ class World:
 
     def read(self):
         msgs = []
-        for key, age in (("/map", 3.), ("/mapping_pose", .35), ("/mapping_scan", .45)):
+        for key, age in ((self.map_topic, 3.), ("/mapping_pose", .35), ("/mapping_scan", .45)):
             if key not in self.latest or self.node.count_publishers(key) != 1:
                 raise ValueError(key + " 缺失或多源")
             ts, m = self.latest[key]
@@ -118,7 +121,7 @@ class World:
         return frontier(grid, res, start, yaw, self.clearance), xy, yaw
 
 
-class GuardedBus(RosBus):
+class GuardedBus(SurveyBus):
     def send(self, v):
         if tuple(v) != ZERO:
             _, position, heading = self.world.read()
@@ -145,7 +148,7 @@ def main():
     if args.drive_steps:
         if input("确认地面无台阶、区域已清空、可随时切断电源，并关闭其他控制网关。输入 RUN 开始 > ") != "RUN":
             return 1
-        bus = GuardedBus()
+        bus = GuardedBus(clearance_mm(args.radius_mm, args.margin_mm))
         node = bus.node
     else:
         rclpy.init(args=[])

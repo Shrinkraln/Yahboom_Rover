@@ -6,6 +6,7 @@ const lastMs = {pose:0, map:0, scan:0, image:0, health:0};
 const streamCount = {pose:0, map:0, scan:0, image:0};
 const offline = {pose:false, map:false, scan:false, image:false};
 let monoCount = 0, monoBad = 0, watchdogTicks = 0;
+let projected=[], projectedAt=0;
 let pose = null, mapInfo = null, lastScan = null, displayMode = "both";
 let estopArmed = 0, estopTimer = null;
 let socket = null;
@@ -23,6 +24,7 @@ document.querySelectorAll(".modebtns button").forEach(b =>
     document.querySelectorAll(".modebtns button").forEach(x => x.classList.remove("on"));
     b.classList.add("on");
     displayMode = b.dataset.mode;
+    $("denoise").parentElement.hidden=displayMode==="both" && ["survey","observe"].includes(routeMode);
     $("scanTools").hidden=displayMode==="map";
     drawScene();
   }));
@@ -173,6 +175,7 @@ function roverStatus(m){
   $("estop").hidden=observe;
   $("estop").disabled=observe;
   $("cancel").hidden=ext||observe;
+  if(m.mode==="survey")$("simChip").textContent="实车 · 2 m 限域";
   if(observe)$("simChip").textContent="只读建图";
   if(routeMode===m.mode)return;
   routeMode=m.mode;
@@ -182,6 +185,14 @@ function roverStatus(m){
     $("route").textContent="仅匹配已标注地点和别名 · 不发送控制指令";
     $("instr").placeholder="例如，带我去客厅门口";
     document.querySelector('[data-mode="map"]').click();
+    return;
+  }
+  if(m.mode==="survey"){
+    document.querySelector('[data-mode="both"]').click();
+    $("route").textContent="虚线为车心限界 · 外廓与余量 "+Math.round(m.clearance*1000)+" mm · 单步确认";
+    $("instr").placeholder="前进 200 毫秒";
+    const samples=[["前进","前进 200 毫秒"],["左移","左移 200 毫秒"],["左转","左转 200 毫秒"]];
+    sampleButtons.forEach((b,i)=>{[b.textContent,b.dataset.q]=samples[i];});
     return;
   }
   if(ext){
@@ -215,7 +226,8 @@ function startConnect(ioCtor, target){
     connChip.textContent = "连接断开（页面仍在 · 数据冻结）";
     connChip.classList.add("bad");
   });
-  socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (routeMode==="observe" && m.src==="amcl"?"SLAM":m.src||"?"); drawScene(); });
+  socket.on("survey_hits", pts=>{projected=pts;projectedAt=Date.now();drawScene();});
+  socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (["survey","observe"].includes(routeMode) && m.src==="amcl"?"SLAM":m.src||"?"); drawScene(); });
   socket.on("map", m => { lastMs.map = Date.now(); streamCount.map++; mapInfo = m; drawScene(); });
   socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; updateScanView(); });
   socket.on("image", m => { lastMs.image = Date.now(); streamCount.image++; camImg.style.transform=m.rotate===180?"rotate(180deg)":"none"; camImg.src = m.src; camImg.hidden = false; camPh.hidden = true; });
@@ -499,6 +511,17 @@ function drawScene(){
   if (mapInfo){
     drawGrid(g);
     g.save();
+    if(routeMode==="survey" && mapInfo.width===40 && mapInfo.height===40){
+      const {left,top,scale}=mapLayout(),size=40*scale,d=size*car.clearance/2;
+      g.strokeStyle="#f5dc85";
+      g.lineWidth=1.5;
+      g.setLineDash([6,5]);
+      g.strokeRect(left+d,top+d,size-2*d,size-2*d);
+      g.setLineDash([]);
+      g.strokeStyle="#ffffff";
+      const x=left+size/2,y=top+size/2;
+      g.beginPath();g.moveTo(x-6,y);g.lineTo(x+6,y);g.moveTo(x,y-6);g.lineTo(x,y+6);g.stroke();
+    }
     g.fillStyle="#78ffe1";
     g.font=(13*(window.devicePixelRatio||1))+"px sans-serif";
     for(const p of mapInfo.places||[]){
@@ -536,7 +559,8 @@ function updateScanView(){
   const count=clean ? "隐藏 "+hiddenBeams.size+" / "+s.valid+" 点" : "原始 "+s.valid+" 点";
   const close=closeReturn(s.nearest);
   $("scanStats").style.color=close?"var(--stem)":"";
-  $("scanStats").textContent=count+" · 最近 "+nearest+(close?" · 近障 ≤ 0.20 m":"");
+  const projectedView=displayMode==="both" && ["survey","observe"].includes(routeMode) && mapInfo && pose?.src==="amcl";
+  $("scanStats").textContent=(projectedView?(Date.now()-projectedAt>600?"等待投影":"框内 "+projected.length+" 点")+" · 全周":count)+" · 最近 "+nearest+(close?" · 近障 ≤ 0.20 m":"");
   drawScene();
 }
 $("denoise").onchange=updateScanView;
@@ -547,6 +571,15 @@ function showBeam(s,i){
 function drawScanOverlay(g){
   if (!mapInfo || !pose || pose.src!=="amcl" || !lastScan) return;
   const s = lastScan, mid = cssVar("--mid"), near=cssVar("--stem");
+  if(["survey","observe"].includes(routeMode)){
+    if(Date.now()-projectedAt>600)return;
+    for(const [x,y,r] of projected){
+      const [px,py]=w2p(x,y);
+      g.fillStyle=closeReturn(r)?near:mid;
+      g.fillRect(px-1.5,py-1.5,3,3);
+    }
+    return;
+  }
   const n = s.ranges.length, step = Math.max(1, Math.floor(n / 1400));
   for (let i = 0; i < n; i += step){
     const r = s.ranges[i];
