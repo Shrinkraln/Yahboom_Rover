@@ -269,6 +269,7 @@ class Bridge:
         self.sent_at = {}         # 节流时间戳
         self.last_hz_t = time.time()
         self.places = []
+        self.map_session = None
         self.map_stamp = None     # /map 变化判定（变化才发，T10 节流口径）
         self.map_dirty = False
         self.amcl_seen = False    # 位姿源标注（诚实标注：真值栈用 odom）
@@ -363,11 +364,26 @@ class Bridge:
             log.info("%s 首条收到：%dx%d @ %.3f m/格", MAP_TOPIC,
                      msg.info.width, msg.info.height, msg.info.resolution)
         if msg.info.width<=0 or msg.info.height<=0 or msg.info.resolution<=0 or len(msg.data)!=msg.info.width*msg.info.height: return
+        load=getattr(msg.info, "map_load_time", None)
+        if load and MAP_TOPIC=="/global_costmap/costmap" and (load.sec or load.nanosec):
+            session=f"{load.sec}:{load.nanosec}"
+            if session!=self.map_session:
+                self.map_session=session
+                self.map_stamp=None
+                self.places=[]
+                self.odom_anchor=None
+                self.amcl_at=-math.inf
+                self.amcl_seen=False
+                for key in ("map","pose","survey_hits"):
+                    self.latest.pop(key,None)
+                    self.sent_at.pop(key,None)
         if (msg.header.stamp.sec, msg.header.stamp.nanosec) != self.map_stamp:
             self.map_stamp = (msg.header.stamp.sec, msg.header.stamp.nanosec)
             orientation=getattr(msg.info.origin,"orientation",None)
             yaw=2*math.atan2(orientation.z,orientation.w) if orientation else 0.0
             self.latest["map"] = {
+                "session":self.map_session,
+                "waiting":bool(self.map_session and all(v<0 for v in msg.data)),
                 "yaw":yaw, "places":self.places,
                 "width": msg.info.width, "height": msg.info.height,
                 "resolution": float(msg.info.resolution),
@@ -461,10 +477,11 @@ class Bridge:
                     self.sent_at[key]=t
                     socketio.emit(key,payload)
             # 地图：仅变化时发（低频，节流口径溯源：/map 变化才重发）
-            if self.map_dirty and t - self.sent_at.get("map", 0) >= 1.0:
+            current_map=self.latest.get("map")
+            if current_map and self.map_dirty and t - self.sent_at.get("map", 0) >= 1.0:
                 self.map_dirty = False
                 self.sent_at["map"] = t
-                socketio.emit("map", self.latest.get("map"))
+                socketio.emit("map", current_map)
             # 图像 ~2 Hz：编码在 sender 线程，绝不进回调
             if "image" in self.latest and previous.get("image") is not self.latest["image"] and t - self.sent_at.get("image", 0) >= 0.5:
                 self.sent_at["image"] = t
@@ -644,8 +661,9 @@ def on_connect(auth=None):
     if request.host.split(":")[0] not in ("127.0.0.1","localhost"):
         return False
     socketio.emit("rover_status",current(),to=request.sid)
-    if bridge.latest.get("map"):
-        socketio.emit("map",bridge.latest["map"],to=request.sid)
+    current_map=bridge.latest.get("map")
+    if current_map:
+        socketio.emit("map",current_map,to=request.sid)
 
 @socketio.on("disconnect")
 def on_disconnect(reason=None):

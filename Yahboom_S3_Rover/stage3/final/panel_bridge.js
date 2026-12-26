@@ -7,7 +7,7 @@ const streamCount = {pose:0, map:0, scan:0, image:0};
 const offline = {pose:false, map:false, scan:false, image:false};
 let monoCount = 0, monoBad = 0, watchdogTicks = 0;
 let projected=[], projectedAt=0;
-let pendingMap=null, motionUntil=0, motionRef=null;
+let mapSession=null, pendingMap=null, motionUntil=0, motionRef=null;
 let pose = null, mapInfo = null, lastScan = null, displayMode = "both";
 let estopArmed = 0, estopTimer = null;
 let socket = null;
@@ -268,6 +268,18 @@ function startConnect(ioCtor, target){
   socket.on("survey_hits", pts=>{projected=pts;projectedAt=Date.now();updateScanView();});
   socket.on("pose",receivePose);
   socket.on("map",m=>{
+    if(m.session && m.session!==mapSession){
+      mapSession=m.session;
+      mapInfo=pendingMap=cachedMap=pose=motionRef=null;
+      projected=[];projectedAt=motionUntil=0;
+      lastMs.map=lastMs.pose=streamCount.map=streamCount.pose=0;
+      $("pinMap").checked=false;
+      $("mapPoint").textContent="2 × 2 m · 点击取坐标";
+      $("poseSrc").textContent="等待定位";
+      clearReview();
+      drawScene();
+    }
+    if(m.waiting)return;
     lastMs.map=Date.now();
     streamCount.map++;
     pendingMap=m;

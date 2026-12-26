@@ -113,6 +113,23 @@ class Panels(unittest.TestCase):
             self.assertAlmostEqual(pose["y"],.93)
             self.assertEqual(pose["src"],"odom")
 
+    def test_new_session_clears_old_pose_and_overlay(self):
+        def grid(session, value):
+            return NS(header=NS(stamp=NS(sec=session,nanosec=1)),data=[value]*4,
+                info=NS(map_load_time=NS(sec=session,nanosec=0),width=2,height=2,resolution=.05,
+                        origin=NS(position=NS(x=0.,y=0.))))
+        w.bridge.on_map(grid(1,0))
+        w.bridge.places=[{"name":"old"}]
+        w.bridge.odom_anchor=(1.,2.,0.)
+        w.bridge.latest.update(pose={"x":1.2},survey_hits=[[1.,2.,.1]])
+        w.bridge.on_map(grid(2,-1))
+        self.assertEqual(w.bridge.latest["map"]["session"],"2:0")
+        self.assertTrue(w.bridge.latest["map"]["waiting"])
+        self.assertFalse(w.bridge.latest["map"]["places"])
+        self.assertNotIn("pose",w.bridge.latest)
+        self.assertNotIn("survey_hits",w.bridge.latest)
+        self.assertIsNone(w.bridge.odom_anchor)
+
     def test_map_and_pose(self):
         grid=NS(header=NS(stamp=NS(sec=1,nanosec=2)),data=[0,100,-1,30,0,0],
                 info=NS(width=3,height=2,resolution=.1,origin=NS(position=NS(x=-2,y=3),orientation=NS(z=1,w=0))))

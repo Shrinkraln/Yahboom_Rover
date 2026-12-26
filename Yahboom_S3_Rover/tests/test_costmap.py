@@ -46,5 +46,22 @@ class CostmapTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cm.resolve(f, "厨房和客厅入口")
 
+    def test_export_on_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"run"
+            grid=np.array([[-1,0],[100,50]],dtype=np.int8)
+            cost=np.array([[-1,30],[100,80]],dtype=np.int8)
+            self.assertFalse(cm.save_result(path, None, None, None, .3))
+            self.assertFalse(cm.save_result(path, grid*0-1, self.origin, cost, .3))
+            self.assertFalse(path.exists())
+            self.assertTrue(cm.save_result(path, grid, self.origin, cost, .3))
+            self.assertEqual((path/"map.pgm").read_bytes(), b"P5\n2 2\n255\n"+bytes([0,205,205,254]))
+            self.assertIn("image: map.pgm", (path/"map.yaml").read_text())
+            with np.load(path/"map.npz") as saved:
+                np.testing.assert_array_equal(saved["grid"],grid)
+                np.testing.assert_array_equal(saved["cost"],cost)
+            with self.assertRaises(FileExistsError):
+                cm.save_result(path, grid, self.origin, cost, .3)
+
     def test_rotated(self):
         self.assertEqual(cm.cells(-.25, .75, (0., 0., np.pi/2, .5)), (1, 0))

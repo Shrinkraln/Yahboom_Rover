@@ -4,6 +4,8 @@ import json
 import math
 import os
 import time
+import signal
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +70,31 @@ def snapshot(folder, grid, origin, cost=None, radius=.30):
     np.savez_compressed(tmp, grid=grid, origin=origin, cost=cost, radius=radius,
                         saved_unix=time.time())
     os.replace(tmp, folder / "map.npz")
+
+
+def save_result(folder, grid, origin, cost, radius):
+    """Commit the three files together, never replace an earlier run."""
+    if grid is None or not np.any(grid >= 0):
+        return False
+    folder = Path(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if folder.exists():
+        raise FileExistsError(f"保留已有地图，拒绝覆盖 {folder}")
+    # ROS row 0 is at the bottom. PGM row 0 is at the top.
+    pixels = np.full(grid.shape, 205, dtype=np.uint8)
+    pixels[(grid >= 0) & (grid <= 25)] = 254
+    pixels[grid >= 65] = 0
+    h, w = grid.shape
+    x, y, yaw, res = map(float, origin)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".saving-") as d:
+        tmp = Path(d)
+        snapshot(tmp, grid, origin, cost, radius)
+        (tmp/"map.pgm").write_bytes(f"P5\n{w} {h}\n255\n".encode()+pixels[::-1].tobytes())
+        (tmp/"map.yaml").write_text(
+            f"image: map.pgm\nmode: trinary\nresolution: {res}\norigin: [{x}, {y}, {yaw}]\n"
+            "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n", encoding="utf-8")
+        tmp.rename(folder)
+    return True
 
 
 def read_map(folder):
@@ -143,17 +170,29 @@ def run(args):
     layer = Layer()
     grid = origin = None
     recorded = None
-    saved = -math.inf
+    session = node.get_clock().now().to_msg()
+    slam_topic = os.getenv("ROVER_SLAM_TOPIC", "/slam/full_map")
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    # Finish the current callback before exporting. Repeated Ctrl+C / SIGTERM
+    # only set a flag and cannot interrupt a write in progress.
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
     folder = args.folder
     print("地图目录", folder.resolve(), flush=True)
 
-    def message(data):
+    def message(data, geometry=None):
         msg = OccupancyGrid()
         msg.header.frame_id = "map"
         msg.header.stamp = node.get_clock().now().to_msg()
         i = msg.info
+        i.map_load_time = session
         i.height, i.width = data.shape
-        x, y, yaw, res = map(float, origin)
+        x, y, yaw, res = map(float, geometry if geometry is not None else origin)
         i.resolution = res
         i.origin.position.x, i.origin.position.y = x, y
         i.origin.orientation.z, i.origin.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
@@ -163,7 +202,7 @@ def run(args):
     def base(msg):
         nonlocal grid, origin
         i = msg.info
-        if (node.count_publishers("/slam/full_map") != 1 or msg.header.frame_id != "slam_map"
+        if (node.count_publishers(slam_topic) != 1 or msg.header.frame_id != "slam_map"
                 or not i.width or not i.height or i.resolution <= 0):
             return
         try:
@@ -182,7 +221,10 @@ def run(args):
         if origin is None:
             origin = (0., 0., 0., RES)
             print(f"锁定起点 map ({START:.2f}, {START:.2f})，40 × 40 格", flush=True)
-        grid = crop(data, geometry, origin)
+        cropped = crop(data, geometry, origin)
+        if not np.any(cropped >= 0):
+            return
+        grid = cropped
         area.publish(message(grid))
 
     def scan(msg, display_only=False):
@@ -219,28 +261,19 @@ def run(args):
             return recorded
         return costs(grid, origin, (p for _, p in layer.frames), args.radius)
 
-    def save(data=None):
-        nonlocal saved
-        if args.action == "record" and grid is not None:
-            snapshot(folder, grid, origin, render() if data is None else data, args.radius)
-            saved = time.monotonic()
-
     def checkpoint(request, response):
-        if grid is None:
-            response.success, response.message = False, "尚无地图"
-        else:
-            target = folder / f"saved-{time.time_ns()}"
-            target.mkdir()
-            snapshot(target, grid, origin, render(), args.radius)
-            response.success, response.message = True, str(target.resolve())
+        target = folder.with_name(f"{folder.name}-saved-{time.time_ns()}")
+        try:
+            response.success = grid is not None and save_result(target, grid, origin, render(), args.radius)
+            response.message = str(target.resolve()) if response.success else "尚无有效地图"
+        except OSError as exc:
+            response.success, response.message = False, str(exc)
         return response
 
     def publish():
         if grid is None:
             return
         data = render()
-        if time.monotonic()-saved >= 10:
-            save(data)
         pub.publish(message(data))
         labels.publish(String(data=json.dumps(places(folder), ensure_ascii=False)))
 
@@ -256,24 +289,37 @@ def run(args):
         area = node.create_publisher(OccupancyGrid, "/survey/map", qos)
         hits = node.create_publisher(String, "/survey/hits", qos_profile_sensor_data)
         node.create_service(Trigger, "/rover/save_survey", checkpoint)
-        folder.mkdir(parents=True, exist_ok=False)
+        if folder.exists():
+            raise FileExistsError(f"已有地图目录，请指定新目录 {folder}")
+        # An empty display grid clears cached and pinned browser frames immediately.
+        # Never put this placeholder on /survey/map (motion guard input).
+        pub.publish(message(np.full((SIZE,SIZE), -1, dtype=np.int8), (0.,0.,0.,RES)))
+        labels.publish(String(data="[]"))
         buffer = Buffer()
         listener = TransformListener(buffer, node)
-        node.create_subscription(OccupancyGrid, "/slam/full_map", base, qos)
+        node.create_subscription(OccupancyGrid, slam_topic, base, qos)
         node.create_subscription(LaserScan, "/mapping_scan", scan, qos_profile_sensor_data)
         node.create_subscription(LaserScan, "/survey/partial_scan",
                                  lambda m: scan(m, display_only=True), qos_profile_sensor_data)
         node.create_service(Trigger, "/rover/clear_dynamic", clear)
     node.create_timer(.5, publish)
     try:
-        rclpy.spin(node)
+        while rclpy.ok() and not stopping:
+            rclpy.spin_once(node, timeout_sec=.1)
     except KeyboardInterrupt:
         pass
     finally:
-        save()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        try:
+            if args.action == "record":
+                if grid is None:
+                    print("未收到有效底图，跳过空图保存。", flush=True)
+                else:
+                    save_result(folder, grid, origin, render(), args.radius)
+                    print("已写入 map.npz、map.pgm 和 map.yaml", flush=True)
+        finally:
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
 
 
 if __name__ == "__main__":
