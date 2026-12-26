@@ -18,7 +18,7 @@ from flask import Flask, Response, send_from_directory, request
 from flask_socketio import SocketIO
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]/"host"))
-from arena import START, anchor, transform_origin
+from arena import START, anchor, transform_origin, add_scan_direction, reverse_x3
 from control import REASONS, Controller, DryBus, RosBus, offline, translate
 
 os.environ.setdefault("ROS_DOMAIN_ID","20")
@@ -218,8 +218,10 @@ def scan_view(scan, previous=None):
     del out["_received"]
     out.update(valid=len(points),nearest=min((ranges[i] for i in points),default=None),isolated=[])
     if n==361:
-        seen={(i%360)//30 for i in points}
-        out["missing"]=[i*30-180 for i in range(12) if i not in seen]
+        # Keep MCU sector edges (including the -pi/+pi seam) in raw order.
+        reverse=scan.get("reversed",False)
+        seen={((360-i if reverse else i)%360)//30 for i in points}
+        out["missing"]=sorted(150-i*30 if reverse else i*30-180 for i in range(12) if i not in seen)
     if n<5 or not math.isfinite(step) or step<=0:
         return out
     # X3 has 361 slots, with -pi and +pi at the same physical angle.
@@ -260,6 +262,7 @@ class Bridge:
         self.car=None
         self.last_gate=None
         self.odom_anchor = None
+        self.reverse_scan = True
         self.amcl_at = -math.inf
         self.latest = {}          # 各源最新值（stash）
         self.counters = {}        # 各源计数（sender 线程折算 hz）
@@ -284,19 +287,31 @@ class Bridge:
         self.counters["pose"] = self.counters.get("pose", 0) + 1
 
     def on_odom(self, msg):
-        if time.monotonic()-self.amcl_at<1.0:
+        m = self._pose_pack(msg, src="odom")
+        if not all(math.isfinite(m[k]) for k in ("x","y","theta")):
+            return
+        elapsed=time.monotonic()-self.amcl_at
+        if elapsed<1.0:
+            # Remember the last paired map/odom pose for display only. Never
+            # reset the car to START when SLAM briefly stops publishing.
+            ref=self.latest.get("pose")
+            if elapsed<.12 and ref and ref["src"]=="amcl":
+                a=ref["theta"]-m["theta"]
+                c,s=math.cos(a),math.sin(a)
+                self.odom_anchor=(ref["x"]-c*m["x"]+s*m["y"],
+                                  ref["y"]-s*m["x"]-c*m["y"],a)
             return
         self.amcl_seen=False
         if not self._odom_logged:
             log.info("位姿源：%s 首条收到（odom 回退）", ODOM_TOPIC)
             self._odom_logged = True
-        m = self._pose_pack(msg, src="odom")
-        if all(math.isfinite(m[k]) for k in ("x","y","theta")):
-            if self.odom_anchor is None:
-                self.odom_anchor=anchor(m["x"],m["y"],m["theta"])
-            m["x"],m["y"],m["theta"],_=transform_origin(self.odom_anchor,
-                                                        (m["x"],m["y"],m["theta"],0.))
-            self.latest["pose"]=m
+        if self.odom_anchor is None:
+            if self.amcl_at != -math.inf:
+                return  # no paired sample, keep the last pose until SLAM recovers
+            self.odom_anchor=anchor(m["x"],m["y"],m["theta"])
+        m["x"],m["y"],m["theta"],_=transform_origin(self.odom_anchor,
+                                                    (m["x"],m["y"],m["theta"],0.))
+        self.latest["pose"]=m
         self.counters["pose"] = self.counters.get("pose", 0) + 1
 
     @staticmethod
@@ -374,12 +389,15 @@ class Bridge:
             self._first["scan"] = False
             log.info("%s 首条收到：%d 束 · range_max=%.2f m", SCAN_TOPIC,
                      len(msg.ranges), msg.range_max)
+        # Only the raw fallback is mirrored here. /survey/hits is already in map.
+        reverse = SCAN_TOPIC == "/scan" and reverse_x3(msg, self.reverse_scan)
+        ranges = msg.ranges[::-1] if reverse else msg.ranges
         self.latest["scan"] = {
-            "_received": time.monotonic(), "frame_id": getattr(getattr(msg,"header",None),"frame_id",""),
+            "reversed": reverse, "_received": time.monotonic(), "frame_id": getattr(getattr(msg,"header",None),"frame_id",""),
             "scan_time": float(getattr(msg,"scan_time",0.)),
             "range_min": float(getattr(msg,"range_min",.05)),
             "angle_min": float(msg.angle_min), "angle_increment": float(msg.angle_increment),
-            "range_max": float(msg.range_max), "ranges": [float(r) if math.isfinite(r) else 0.0 for r in msg.ranges]}
+            "range_max": float(msg.range_max), "ranges": [float(r) if math.isfinite(r) else 0.0 for r in ranges]}
         self.counters["scan"] = self.counters.get("scan", 0) + 1
 
     def on_jpeg(self,msg):
@@ -755,6 +773,7 @@ def make_dashboard(controller,port):
 def main():
     global mode,adapter,raw_camera,POSE_TOPIC,SCAN_TOPIC,replay_only
     p=argparse.ArgumentParser()
+    add_scan_direction(p)
     p.add_argument("--replay-only",action="store_true",help="只接收地图和地点，隔离实时传感器")
     p.add_argument("--observe",action="store_true",help="只读建图看板")
     p.add_argument("--survey", nargs=2, type=int, metavar=("RADIUS_MM","MARGIN_MM"),
@@ -765,6 +784,7 @@ def main():
     p.add_argument("--raw",action="store_true",help="use /image_raw instead of compressed camera")
     p.add_argument("--mcp",action="store_true",help="serve MCP stdio and web on one shared controller")
     args=p.parse_args()
+    bridge.reverse_scan=args.reverse_scan
     raw_camera=args.raw
     replay_only=args.replay_only
     if replay_only: args.observe=True

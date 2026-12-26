@@ -18,3 +18,21 @@ def transform_origin(transform, geometry):
     ox, oy, yaw, res = geometry
     c, s = math.cos(a), math.sin(a)
     return x+c*ox-s*oy, y+s*ox+c*oy, a+yaw, res
+
+
+def reverse_x3(msg, reverse=True):
+    """For the clockwise X3, check whether to switch to ROS order (-pi to +pi).
+
+    Index 180 stays forward. Only raw MCU sweeps use this conversion, never
+    /mapping_scan or map-frame hits. Do not mutate shared subscriber data.
+    """
+    return (reverse and len(msg.ranges) == 361
+            and getattr(getattr(msg, "header", None), "frame_id", "") == "laser_frame"
+            and math.isclose(msg.angle_min, -math.pi, abs_tol=1e-4)
+            and math.isclose(msg.angle_increment, math.pi/180, abs_tol=1e-5))
+
+
+def add_scan_direction(parser):
+    import argparse
+    parser.add_argument("--reverse-scan", action=argparse.BooleanOptionalAction, default=True,
+                        help="默认修正原始 X3 左右镜像。上游已修正时用 --no-reverse-scan")

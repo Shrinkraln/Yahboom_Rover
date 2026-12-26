@@ -15,12 +15,33 @@ from check_scan import spread
 import costmap as cm
 from control import RosBus, ZERO
 from arena import anchor, transform_origin
-from map_tf import usable_for_mapping
+from map_tf import usable_for_mapping, orient_scan
 from calibrate import scan_stats
 from survey import SurveyBus, check_path, clearance_mm, segment, survey_plan
 
 
 class Square(unittest.TestCase):
+    def test_clockwise_x3(self):
+        import argparse
+        from array import array
+        from arena import add_scan_direction
+        cli=argparse.ArgumentParser()
+        add_scan_direction(cli)
+        self.assertTrue(cli.parse_args([]).reverse_scan)
+        self.assertTrue(cli.parse_args(["--reverse-scan"]).reverse_scan)
+        self.assertFalse(cli.parse_args(["--no-reverse-scan"]).reverse_scan)
+        msg=NS(header=NS(frame_id="laser_frame"), ranges=array("f",[0.]*361),
+               intensities=array("f",range(361)), angle_min=-math.pi, angle_increment=math.pi/180)
+        msg.ranges[90],msg.ranges[180],msg.ranges[270]=.15,.3,.6
+        orient_scan(msg, False)
+        self.assertAlmostEqual(msg.ranges[90],.15)
+        orient_scan(msg)
+        self.assertAlmostEqual(msg.ranges[270],.15)
+        self.assertAlmostEqual(msg.ranges[180],.3)
+        self.assertAlmostEqual(msg.ranges[90],.6)
+        self.assertEqual(msg.intensities[270],90)
+        self.assertEqual(len(msg.ranges),361)
+
     def test_static_raw(self):
         frames=[[0., 1.0, 2.+i%2, math.inf] for i in range(80)]
         self.assertEqual(spread(frames), [(1.,-178,80,2.,3.,3.),(0.,-179,80,1.,1.,1.)])

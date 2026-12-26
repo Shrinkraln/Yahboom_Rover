@@ -121,7 +121,9 @@ export ROS_DOMAIN_ID=20
 
 check_scan.py 持续显示最近点和角度，用 Ctrl+C 结束。calibrate.py check 只订阅 /odom、/scan、/car/status，检查 10 秒内的有效到达率、最大间隔、时钟、雷达覆盖和底盘漂移。静止时 TIMEOUT 可以是没有下发新速度。若某路无数据、存在多源、时钟为开机时间、保护触发或观测中断，请先排查，不进入行驶。会话在线也可能收不到有效 /odom 或 /scan。此车 /imu 用于编码器诊断，不参与真实姿态融合。
 
-用平板在远于停车阈值的位置先标记正前，再标记正左，记录角度。正前约 0°、正左约 +90° 时安装偏航为 0°。若从前到左读数减少约 90°，在建图命令中增加 --reverse-scan。以方向纠正后的正前方读数取负作为安装偏航角。用墙面与 RViz 再核实一次。
+原始 /scan 保持 MCU 顺序。当前 X3 从车前到左侧的原始角度减少约 90°，建图和直接雷达预览默认各自对原始输入修正一次。/mapping_scan 和 /survey/hits 无需再翻转。若上游已修正、从车前到左侧的原始读数增加约 90°，给建图和看板两条命令都加 --no-reverse-scan。以纠正后的正前方读数取负作为安装偏航角。
+
+近障距离从雷达光心计算。看板用 20 cm 标出近点，实际停车以 MCU 的 stop_mm 和 OBSTACLE 为准。无回波不等于前方安全。停车并断开驱动电源，在扫描高度竖放哑光纸板，比较 /scan 原始回波和叠加图。MCU 不上报小于 5 cm 的距离，其中非零的过近有效原始读数（raw > 3）可直接触发保护。
 
 ### 缓存与解码分开排查
 
@@ -229,7 +231,7 @@ read -rp "雷达 x y z（毫米）及偏航（度），空格分开 " X Y Z A
 bash tools/map.sh calibration_local/tile01/scales.json --laser "$X" "$Y" "$Z" "$A"
 ```
 
-必要时在命令末尾加 --reverse-scan。不要同时启用重复 TF、AMCL 或另一套建图节点。TF 依次是 map、slam_map、odom、base_footprint、base_link、laser_frame。slam_toolbox 负责 slam_map 到 odom，map_tf.py 提供其余变换。base_link 在此平面模型中与 base_footprint 重合。检查 /mapping_scan 和 /mapping_pose，旧 /scan 不改变。里程计时间跳变或严重中断会停止建图进程。
+原始角度已符合 ROS 顺序时使用 --no-reverse-scan。不要同时启用重复 TF、AMCL 或另一套建图节点。TF 依次是 map、slam_map、odom、base_footprint、base_link、laser_frame。slam_toolbox 负责 slam_map 到 odom，map_tf.py 提供其余变换。base_link 在此平面模型中与 base_footprint 重合。检查 /mapping_scan 和 /mapping_pose，旧 /scan 不改变。里程计时间跳变或严重中断会停止建图进程。
 
 关闭旧看板后，用以下命令在原页面看地图和定位。原有定位栏沿用 AMCL 的显示路径，数据来自 SLAM 的地图坐标位姿。叠加图使用雷达 TF，安装偏移和朝向请用 RViz 核对。
 

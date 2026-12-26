@@ -81,6 +81,38 @@ class Panels(unittest.TestCase):
         w.bridge.on_odom(od)
         self.assertAlmostEqual(w.bridge.latest["pose"]["x"],1.3)
 
+    def test_raw_clockwise_and_projected_hits(self):
+        m=NS(header=NS(frame_id="laser_frame"), angle_min=-math.pi,
+             angle_increment=math.pi/180, range_min=.05,range_max=12.,ranges=[2.]*361)
+        m.ranges[90]=.15
+        m.ranges[120:150]=[0.]*30
+        with patch.object(w,"SCAN_TOPIC","/scan"):
+            w.bridge.on_scan(m)
+        actual=w.scan_view(w.bridge.latest["scan"])
+        self.assertEqual(actual["missing"],[30])
+        self.assertEqual(actual["ranges"][270],.15)
+        self.assertNotIn(270,actual["isolated"])
+        self.assertEqual(m.ranges[90],.15)
+        with patch.object(w,"SCAN_TOPIC","/mapping_scan"):
+            w.bridge.on_scan(m)
+        self.assertEqual(w.bridge.latest["scan"]["ranges"][90],.15)
+        w.bridge.on_hits(NS(data="[[0.8,0.95,0.15]]"))
+        self.assertEqual(w.bridge.latest["survey_hits"],[[.8,.95,.15]])
+
+    def test_odom_fallback_does_not_reset_start(self):
+        def od(x,y):
+            return NS(pose=NS(pose=NS(position=NS(x=x,y=y),
+                      orientation=NS(z=0.,w=1.)),covariance=[.12]))
+        with patch.object(w.time,"monotonic",return_value=10) as clock:
+            w.bridge.on_amcl(od(1.2,.93))
+            w.bridge.on_odom(od(3.,4.))
+            clock.return_value=11.1
+            w.bridge.on_odom(od(3.08,4.))
+            pose=w.bridge.latest["pose"]
+            self.assertAlmostEqual(pose["x"],1.28)
+            self.assertAlmostEqual(pose["y"],.93)
+            self.assertEqual(pose["src"],"odom")
+
     def test_map_and_pose(self):
         grid=NS(header=NS(stamp=NS(sec=1,nanosec=2)),data=[0,100,-1,30,0,0],
                 info=NS(width=3,height=2,resolution=.1,origin=NS(position=NS(x=-2,y=3),orientation=NS(z=1,w=0))))

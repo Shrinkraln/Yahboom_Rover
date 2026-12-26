@@ -7,6 +7,7 @@ const streamCount = {pose:0, map:0, scan:0, image:0};
 const offline = {pose:false, map:false, scan:false, image:false};
 let monoCount = 0, monoBad = 0, watchdogTicks = 0;
 let projected=[], projectedAt=0;
+let pendingMap=null, motionUntil=0, motionRef=null;
 let pose = null, mapInfo = null, lastScan = null, displayMode = "both";
 let estopArmed = 0, estopTimer = null;
 let socket = null;
@@ -17,6 +18,31 @@ const connChip = $("conn"), banner = $("banner"), cardsEl = $("cards"), tlEl = $
 const mapCv = $("map"), camImg = $("cam"), camPh = $("camPh");
 const offCv = document.createElement("canvas");
 let cachedMap=null;
+
+function holdMap(){
+  return $("pinMap").checked || jogBusy || !!car?.active || Date.now()<motionUntil;
+}
+function applyPendingMap(){
+  if(!pendingMap || (mapInfo && holdMap()))return;
+  mapInfo=pendingMap;
+  pendingMap=null;
+  drawScene();
+}
+$("pinMap").onchange=applyPendingMap;
+function receivePose(m){
+  const now=Date.now();
+  if(!motionRef || Math.hypot(m.x-motionRef.x,m.y-motionRef.y)>.003 ||
+      Math.cos(m.theta-motionRef.theta)<Math.cos(.01)){
+    if(motionRef)motionUntil=now+800;
+    motionRef=m;
+  }
+  lastMs.pose=now;
+  streamCount.pose++;
+  pose=m;
+  $("poseSrc").textContent="源:"+(["survey","observe"].includes(routeMode) && m.src==="amcl"?"SLAM":m.src||"?");
+  drawScene();
+}
+
 
 // ---------- 显示模式切换（只地图 / 只雷达 / 叠加） ----------
 document.querySelectorAll(".modebtns button").forEach(b =>
@@ -174,6 +200,7 @@ function renderCar(){
 }
 function roverStatus(m){
   lastStatus=Date.now();car=m;
+  if(m.active)motionUntil=lastStatus+800;
   const ext=m.mode==="agent",cloud=m.mode.endsWith("cloud");
   $("grpChip").textContent=m.group;
   $("simChip").hidden=false;
@@ -239,8 +266,13 @@ function startConnect(ioCtor, target){
     connChip.classList.add("bad");
   });
   socket.on("survey_hits", pts=>{projected=pts;projectedAt=Date.now();updateScanView();});
-  socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (["survey","observe"].includes(routeMode) && m.src==="amcl"?"SLAM":m.src||"?"); drawScene(); });
-  socket.on("map", m => { lastMs.map = Date.now(); streamCount.map++; mapInfo = m; drawScene(); });
+  socket.on("pose",receivePose);
+  socket.on("map",m=>{
+    lastMs.map=Date.now();
+    streamCount.map++;
+    pendingMap=m;
+    applyPendingMap();
+  });
   socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; updateScanView(); });
   socket.on("image", m => { lastMs.image = Date.now(); streamCount.image++; camImg.style.transform=m.rotate===180?"rotate(180deg)":"none"; camImg.src = m.src; camImg.hidden = false; camPh.hidden = true; });
   socket.on("plan_event", onPlanEvent);
@@ -282,7 +314,8 @@ setInterval(() => {
   $("offlineState").textContent = !socket?.connected ? "桥断开" : Object.values(stale).some(Boolean) ? "部分断流" : !lastMs.pose ? "等待位姿" : "在线";
   $("offlineState").style.color = !socket?.connected || Object.values(stale).some(Boolean) ? "var(--fail)" : !lastMs.pose ? "var(--warn)" : "var(--ok)";
   $("freezeMs").textContent = "距上一条位姿 " + (lastMs.pose ? (now - lastMs.pose) + " ms" : "—");
-  $("mapAge").textContent=displayMode==="radar"?"2 m × 2 m":lastMs.map?"地图 "+Math.round((now-lastMs.map)/1000)+" s 前":"等待地图";
+  if(socket?.connected && !stale.map)applyPendingMap();
+  $("mapAge").textContent=displayMode==="radar"?"2 m × 2 m":mapInfo && holdMap()?"底图固定":lastMs.map?"地图 "+Math.round((now-lastMs.map)/1000)+" s 前":"等待地图";
   if(stale.scan && $("scanStats").textContent!=="扫描断流"){$("scanStats").textContent="扫描断流";drawScene();}
   if(projectedAt && now-projectedAt>600){projectedAt=0;projected=[];updateScanView();}
   banner.classList.toggle("show", stale.pose);
@@ -571,10 +604,9 @@ function drawScene(){
     }
   }
   g.restore();
-  if(displayMode!=="map")drawScanOverlay(g);
-  if (pose && inside(pose.x,pose.y) && (pose.src==="amcl" || !mapInfo || displayMode==="radar")){   // 位姿（最后一条，不外推）
+  if (pose && inside(pose.x,pose.y)){   // 位姿（最后一条，不外推）
     const [px, py] = w2p(pose.x, pose.y);
-    const mid = cssVar("--mid");
+    const mid = pose.src==="odom"?"#efca78":cssVar("--mid");
     g.save();
     g.translate(px, py); g.rotate(-pose.theta);
     g.fillStyle = mid; g.strokeStyle = mid; g.lineWidth = 1.5;
@@ -583,6 +615,8 @@ function drawScene(){
     g.strokeStyle = "rgba(63,193,201,0.45)";
     g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.stroke();
   }
+  // Keep short returns visible even where they overlap the vehicle marker.
+  if(displayMode!=="map")drawScanOverlay(g);
 
 }
 // Float32 scan values can represent exactly 200 mm as 0.20000000298 m.
@@ -613,9 +647,12 @@ function updateScanView(){
   const points=framePoints();
   const nearest=Math.min(...points.map(p=>p[2]));
   const near=closeReturn(nearest);
-  $("scanStats").style.color=near?"var(--stem)":"";
+  const stopped=car?.reason==="OBSTACLE" && car.age<=.45;
+  $("scanStats").style.color=near||stopped?"var(--stem)":"";
   $("scanStats").textContent=(useProjection() && !projectedAt?"等待投影":(useProjection()?"框内 ":"估计 ")+points.length+" 点")+
-    (Number.isFinite(nearest)?" · 最近 "+nearest.toFixed(3)+" m":"")+(near?" · 近障":"");
+    (Number.isFinite(nearest)?" · 最近 "+nearest.toFixed(3)+" m":"")+
+    (closeReturn(lastScan.nearest) && !near?" · 原始近点 "+lastScan.nearest.toFixed(3)+" m":"")+
+    (stopped?" · MCU 近障停车":near?" · ≤20 cm":"");
   drawScene();
 }
 $("denoise").onchange=updateScanView;
@@ -623,8 +660,9 @@ function drawScanOverlay(g){
   const mid=cssVar("--mid"),near=cssVar("--stem"),d=1.7*(window.devicePixelRatio||1);
   for(const [x,y,r] of framePoints()){
     const [px,py]=w2p(x,y);
-    g.fillStyle=closeReturn(r)?near:mid;
-    g.fillRect(px-d,py-d,2*d,2*d);
+    const close=closeReturn(r), radius=close?1.6*d:d;
+    g.fillStyle=close?near:mid;
+    g.fillRect(px-radius,py-radius,2*radius,2*radius);
   }
 }
 // 容器尺寸变化时重画（布局固定不裁切的关键；观察 #mapBox 而非画布，避免自触发环）

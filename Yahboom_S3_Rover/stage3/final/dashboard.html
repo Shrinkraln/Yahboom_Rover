@@ -308,7 +308,7 @@ footer b{font-weight:500}
       <span id="scanStats">等待雷达数据</span>
     </div>
     <div id="mapBox"><canvas id="map"></canvas></div>
-    <div class="maplegend"><span style="color:#ff6464">█ 障碍</span><span style="color:#ffb64b">█ 膨胀</span><span>灰蓝 空地 · 黑 未知</span><span id="mapPoint">2 × 2 m · 点击取坐标</span><span id="mapAge">地图：—</span></div>
+    <div class="maplegend"><label title="移动时自动固定底图，勾选后停车也保持当前底图。实时雷达与后台建图继续更新。"><input type="checkbox" id="pinMap">锁定底图</label><span style="color:#ff6464">█ 障碍</span><span style="color:#ffb64b">█ 膨胀</span><span>灰蓝 空地 · 黑 未知</span><span id="mapPoint">2 × 2 m · 点击取坐标</span><span id="mapAge">地图：—</span></div>
   </div>
   <!-- 右列：相机（固定） + 三件套 -->
   <div class="col">

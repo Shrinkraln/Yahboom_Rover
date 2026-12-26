@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from calibrate import delta, pose, stamp, summarize, wrap
-from arena import anchor
+from arena import anchor, add_scan_direction, reverse_x3
 
 
 def load_scales(profile):
@@ -29,6 +29,13 @@ def integrate(current, previous, raw, scales):
             y + dx*math.sin(a) + dy*math.cos(a), wrap(w + dw))
 
 
+def orient_scan(msg, reverse=True):
+    if reverse_x3(msg, reverse):
+        msg.ranges = msg.ranges[::-1]
+        if len(msg.intensities):
+            msg.intensities = msg.intensities[::-1]
+
+
 def usable_for_mapping(msg):
     # A sector with no returns stays unknown. Motion still requires scan_stats()
     # and the independent MCU interlock, including all twelve sectors.
@@ -41,7 +48,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("profile", help="calibration_local/地面标签/scales.json")
     ap.add_argument("--laser", type=float, nargs=4, required=True, metavar=("X_MM", "Y_MM", "Z_MM", "YAW_DEG"))
-    ap.add_argument("--reverse-scan", action="store_true", help="仅在左侧物体角度为负时反转角度顺序")
+    add_scan_direction(ap)
     args = ap.parse_args()
     if not all(map(math.isfinite, args.laser)):
         ap.error("雷达参数无效")
@@ -112,10 +119,7 @@ def main():
         if (msg.header.frame_id!="laser_frame" or len(msg.ranges)!=361
                 or not .017 < msg.angle_increment < .018 or not -.1 <= now()-stamp(msg) <= .55):
             return
-        if args.reverse_scan:
-            msg.ranges = msg.ranges[::-1]
-            if len(msg.intensities):
-                msg.intensities = msg.intensities[::-1]
+        orient_scan(msg, args.reverse_scan)
         if usable_for_mapping(msg):
             scans.publish(msg)
         else:
