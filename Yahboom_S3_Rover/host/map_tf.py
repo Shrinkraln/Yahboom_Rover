@@ -273,9 +273,10 @@ def main():
             partial.publish(msg)
 
     locked = False
+    published = False
 
     def show_pose():
-        nonlocal locked
+        nonlocal locked, published
         if not stream.ready(now(), time.monotonic()):
             reason = stream.fault or (
                 stream.note if stream.pause_from is not None else "无新鲜 /odom")
@@ -284,7 +285,9 @@ def main():
         try:
             if not locked:
                 initial = buffer.lookup_transform("slam_map", "odom", Time())
-                if not -.6 <= now()-stamp(initial) <= .5:
+                age = now()-stamp(initial)
+                if not -.6 <= age <= .5:
+                    warn("initial_age", f"/mapping_pose 等待 slam_map → odom，TF 帧龄 {age:.3f}s 超出 [-0.60, 0.50]s")
                     return
                 v, q = initial.transform.translation, initial.transform.rotation
                 x0, y0, yaw0 = anchor(v.x, v.y, 2*math.atan2(q.z, q.w))
@@ -292,9 +295,17 @@ def main():
                 locked = True
                 return
             t = buffer.lookup_transform("map", "base_footprint", Time())
-        except TransformException:
+        except TransformException as exc:
+            edge = "map → base_footprint" if locked else "slam_map → odom"
+            warn("tf_"+edge, f"/mapping_pose 等待 TF {edge}，{exc}")
             return
-        if stamp(t) < stream.segment_start or not -.10 <= now()-stamp(t) <= .4:
+        ts = stamp(t)
+        if ts < stream.segment_start:
+            warn("old_segment", f"/mapping_pose 等待本段 TF，当前 TF 早于本段起点 {stream.segment_start-ts:.3f}s")
+            return
+        age = now()-ts
+        if not -.10 <= age <= .4:
+            warn("pose_age", f"/mapping_pose 暂停，map → base_footprint 的 TF 帧龄 {age:.3f}s 超出 [-0.10, 0.40]s")
             return
         m = PoseWithCovarianceStamped()
         m.header = t.header
@@ -302,6 +313,10 @@ def main():
         m.pose.pose.position.y = t.transform.translation.y
         m.pose.pose.orientation = t.transform.rotation
         poses.publish(m)
+        if not published:
+            published = True
+            v = t.transform.translation
+            node.get_logger().info(f"/mapping_pose 已发布首帧，map ({v.x:.3f}, {v.y:.3f})，帧龄 {age:.3f}s")
 
     node.create_subscription(Odometry, "/odom", odometry, qos_profile_sensor_data)
     checked = CheckedScan(deserialize_message, LaserScan, laser, warn)

@@ -8,8 +8,10 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from map_tf import CheckedScan, OdomStream
-from check_mapping_link import Detail, Stats, scan_layout
-from unittest.mock import Mock
+from check_mapping_link import Detail, Stats, mapping_status, scan_layout
+from survey import SurveyBus
+from control import RosBus
+from unittest.mock import Mock, patch
 
 
 ZERO = (0., 0., 0.)
@@ -110,6 +112,38 @@ class OdomStreamTests(unittest.TestCase):
         self.assertFalse(self.s.scan_ok(108.1-3.382, 108.1, 8.1))
 
 
+class MappingPoseTests(unittest.TestCase):
+    def test_web_rejects_absent_duplicate_silent_and_stale_sources(self):
+        bus = object.__new__(SurveyBus)
+        bus.node = Mock()
+        bus.state = lambda: {"four": True}
+        bus.node.get_clock.return_value.now.return_value.nanoseconds = 10**10
+        bus.sources = [("/mapping_pose", None, .35)]
+        bus.latest = {}
+        msg = Mock()
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 10, 0
+        with patch.object(RosBus, "send") as send, patch("survey.time.monotonic", return_value=5.):
+            for count, sample, why in ((0, True, "无发布者"), (2, True, "2 个发布者"),
+                                       (1, False, "首帧"), (1, True, "距接收 0.400s")):
+                bus.node.count_publishers.return_value = count
+                bus.latest = {"/mapping_pose": (4.6, msg)} if sample else {}
+                with self.assertRaisesRegex(ValueError, why):
+                    bus.send((.05, 0., 0.))
+            send.assert_not_called()
+            bus.send(ZERO)
+            send.assert_called_once_with(ZERO)
+
+    def test_diagnostic_end_state_checks_both_clocks(self):
+        s = Stats(0., .35)
+        self.assertIn("无发布者", mapping_status(s, 0, 1., 10.))
+        self.assertIn("多源", mapping_status(s, 2, 1., 10.))
+        self.assertIn("未收到", mapping_status(s, 1, 1., 10.))
+        s.record(.9, 9.9, 9.95)
+        self.assertIn("新鲜", mapping_status(s, 1, 1., 10.))
+        for end, now in ((1.4, 10.), (1., 10.4), (1., 9.7)):
+            self.assertIn("过期", mapping_status(s, 1, end, now))
+
+
 class LinkDetailTests(unittest.TestCase):
     @staticmethod
     def packet(order="<", frame=b"laser_frame\0"):
@@ -127,6 +161,23 @@ class LinkDetailTests(unittest.TestCase):
             self.assertEqual(scan_layout(packet[:-4])[0], "missing_intensities_length")
             self.assertEqual(scan_layout(packet[:-4]+b"\xff"*4)[0], "short_intensities")
         self.assertEqual(scan_layout(self.packet(frame=b"other\0"))[0], "other_layout")
+
+    def test_reported_distance_like_tail_stays_rejected(self):
+        for order in "<>":
+            detail = Detail()
+            decode, forward = Mock(), Mock()
+            checked = CheckedScan(decode, object, forward, Mock())
+            good = self.packet(order)
+            for word in (1068977095, 1068968707, 1068918375, 1068968707, 1068951929):
+                bad = good[:-4] + struct.pack(order+"I", word)
+                detail.raw(bad, .3)
+                checked(bad)
+            self.assertEqual(checked.dropped, 5)
+            self.assertIn("float32 解读=1.432", detail.examples[0])
+            decode.assert_not_called()
+            forward.assert_not_called()
+            checked(good)
+            forward.assert_called_once_with(decode.return_value)
 
     def test_bad_intensity_length_does_not_reach_decoder(self):
         decode, forward, warn = Mock(), Mock(), Mock()
