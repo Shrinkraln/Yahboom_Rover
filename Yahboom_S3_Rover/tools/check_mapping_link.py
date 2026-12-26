@@ -8,7 +8,7 @@ import os
 import time
 
 
-def scan_layout(data):
+def scan_layout(data, fields=None):
     """Inspect the CDR1 LaserScan envelope, never allocate from wire lengths."""
     if len(data) < 4:
         return "short_header", None
@@ -29,6 +29,8 @@ def scan_layout(data):
             return "missing_" + name + "_length", stamp
         count, = struct.unpack_from(endian + "I", data, offset)
         offset += 4
+        if fields is not None:
+            fields.append(f"{name}={count} @byte{offset-4} remaining={len(data)-offset}B")
         if count > (len(data)-offset)//4:
             return "short_" + name, stamp
         lengths.append(count)
@@ -46,15 +48,20 @@ class Detail:
         self.layouts = Counter()
         self.sizes = Counter()
         self.examples = []
+        self.bad_stamps = set()
 
     def raw(self, data, elapsed):
-        layout, stamp = scan_layout(data)
+        fields = []
+        layout, stamp = scan_layout(data, fields)
         self.layouts[layout] += 1
         self.sizes[len(data)] += 1
         if stamp is not None:
             self.stamps["raw_scan"].add(stamp)
+        if layout in ("short_ranges", "short_intensities"):
+            self.bad_stamps.add(stamp)
         if layout != "expected" and len(self.examples) < 5:
-            self.examples.append(f"+{elapsed:.3f}s {layout} {len(data)}B stamp_ns={stamp}")
+            self.examples.append(f"+{elapsed:.3f}s {layout} {len(data)}B stamp_ns={stamp} "
+                                 + " ".join(fields))
 
     def pairs(self, a, b):
         left, right = self.stamps[a], self.stamps[b]
@@ -66,6 +73,8 @@ class Detail:
             both, only_a, only_b = self.pairs(a, b)
             print(f"{a} 与 {b} 配对 {both}，仅 {a} {only_a}，仅 {b} {only_b}")
         print("原始 /scan CDR 布局", dict(self.layouts), "常见长度(B, 帧数)", self.sizes.most_common(5))
+        print("数组长度越界的唯一时间戳", len(self.bad_stamps),
+              "其中普通 /scan 未收到", len(self.bad_stamps - self.stamps["/scan"]))
         for example in self.examples:
             print(example)
 
