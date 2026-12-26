@@ -1,0 +1,22 @@
+name: Mapping timing tests
+on:
+  push:
+    branches: [fix/mapping-odom-gaps]
+  pull_request:
+    paths:
+      - 'Yahboom_S3_Rover/host/map_tf.py'
+      - 'Yahboom_S3_Rover/tests/test_odom_stream.py'
+      - 'Yahboom_S3_Rover/tools/check_mapping_link.py'
+permissions:
+  contents: read
+jobs:
+  odometry:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise mapping timeouts without ROS or hardware
+        working-directory: Yahboom_S3_Rover
+        run: python3 tests/test_odom_stream.py -v
