@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from arena import START, SIZE, RES, transform_origin
 
 
 TOPIC = "/global_costmap/costmap"
@@ -18,10 +19,6 @@ def cells(x, y, origin):
     c, s = math.cos(yaw), math.sin(yaw)
     return (np.floor((dx*c+dy*s)/res).astype(int),
             np.floor((dy*c-dx*s)/res).astype(int))
-
-
-SIZE = 40
-RES = .05
 
 
 def crop(data, geometry, origin):
@@ -166,24 +163,29 @@ def run(args):
     def base(msg):
         nonlocal grid, origin
         i = msg.info
-        if node.count_publishers("/map") != 1 or msg.header.frame_id != "map" or not i.width or not i.height or i.resolution <= 0:
+        if (node.count_publishers("/slam/full_map") != 1 or msg.header.frame_id != "slam_map"
+                or not i.width or not i.height or i.resolution <= 0):
             return
+        try:
+            tf = buffer.lookup_transform("map", "slam_map", Time()).transform
+        except TransformException:
+            return
+        v, r = tf.translation, tf.rotation
         q, p = i.origin.orientation, i.origin.position
-        geometry = (p.x, p.y, 2*math.atan2(q.z, q.w), i.resolution)
+        geometry = transform_origin((v.x,v.y,2*math.atan2(r.z,r.w)),
+                                    (p.x,p.y,2*math.atan2(q.z,q.w),i.resolution))
+        msg.header.frame_id = "map"
+        p.x, p.y = geometry[:2]
+        q.z, q.w = math.sin(geometry[2]/2), math.cos(geometry[2]/2)
+        full.publish(msg)
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
         if origin is None:
-            # map_tf starts odom at the initial body centre, even if the MCU has
-            # nonzero counters. Freeze this transform once, never follow the car.
-            try:
-                t = buffer.lookup_transform("map", "odom", Time()).transform.translation
-            except TransformException:
-                return
-            origin = (t.x-1., t.y-1., 0., RES)
-            print(f"锁定起点 map ({t.x:.3f}, {t.y:.3f})，40 × 40 格", flush=True)
+            origin = (0., 0., 0., RES)
+            print(f"锁定起点 map ({START:.2f}, {START:.2f})，40 × 40 格", flush=True)
         grid = crop(data, geometry, origin)
         area.publish(message(grid))
 
-    def scan(msg):
+    def scan(msg, display_only=False):
         if origin is None:
             return
         ts = Time.from_msg(msg.header.stamp)
@@ -201,7 +203,8 @@ def run(args):
         x = tf.translation.x+r[valid]*np.cos(a)
         y = tf.translation.y+r[valid]*np.sin(a)
         keep = in_square(x, y, origin)
-        layer.observe(ts.nanoseconds/1e9, (x[keep], y[keep]))
+        if not display_only:
+            layer.observe(ts.nanoseconds/1e9, (x[keep], y[keep]))
         # Retain only the latest projected sweep for the Dashboard.
         points = np.column_stack((x[keep], y[keep], r[valid][keep]))
         hits.publish(String(data=json.dumps(points.round(4).tolist())))
@@ -249,14 +252,17 @@ def run(args):
                     raise ValueError("旧快照没有代价层，请去掉 --recorded")
                 recorded = archive["cost"]
     else:
+        full = node.create_publisher(OccupancyGrid, "/map", qos)
         area = node.create_publisher(OccupancyGrid, "/survey/map", qos)
         hits = node.create_publisher(String, "/survey/hits", qos_profile_sensor_data)
         node.create_service(Trigger, "/rover/save_survey", checkpoint)
         folder.mkdir(parents=True, exist_ok=False)
         buffer = Buffer()
         listener = TransformListener(buffer, node)
-        node.create_subscription(OccupancyGrid, "/map", base, qos)
+        node.create_subscription(OccupancyGrid, "/slam/full_map", base, qos)
         node.create_subscription(LaserScan, "/mapping_scan", scan, qos_profile_sensor_data)
+        node.create_subscription(LaserScan, "/survey/partial_scan",
+                                 lambda m: scan(m, display_only=True), qos_profile_sensor_data)
         node.create_service(Trigger, "/rover/clear_dynamic", clear)
     node.create_timer(.5, publish)
     try:

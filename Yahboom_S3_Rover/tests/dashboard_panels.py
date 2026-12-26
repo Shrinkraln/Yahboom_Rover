@@ -66,6 +66,21 @@ class Panels(unittest.TestCase):
         self.assertEqual(w.scan_view(self.scan(points))["isolated"],[0,360])
         self.assertIsNone(w.scan_view(self.scan([]))["nearest"])
 
+    def test_partial_coverage_and_start(self):
+        values=[2.]*361
+        values[120:150]=[0.]*30
+        view=w.scan_view(self.scan(values))
+        self.assertEqual(view["missing"],[-60])
+        self.assertEqual(view["valid"],331)
+        pos=NS(x=3.,y=-1.)
+        od=NS(pose=NS(pose=NS(position=pos,orientation=NS(z=0.,w=1.)),covariance=[0.]))
+        w.bridge.on_odom(od)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["x"],.8)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["y"],.8)
+        pos.x+=.5
+        w.bridge.on_odom(od)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["x"],1.3)
+
     def test_map_and_pose(self):
         grid=NS(header=NS(stamp=NS(sec=1,nanosec=2)),data=[0,100,-1,30,0,0],
                 info=NS(width=3,height=2,resolution=.1,origin=NS(position=NS(x=-2,y=3),orientation=NS(z=1,w=0))))

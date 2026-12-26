@@ -24,7 +24,7 @@ document.querySelectorAll(".modebtns button").forEach(b =>
     document.querySelectorAll(".modebtns button").forEach(x => x.classList.remove("on"));
     b.classList.add("on");
     displayMode = b.dataset.mode;
-    $("denoise").parentElement.hidden=displayMode==="both" && ["survey","observe"].includes(routeMode);
+    $("denoise").parentElement.hidden=useProjection();
     $("scanTools").hidden=displayMode==="map";
     drawScene();
   }));
@@ -51,6 +51,16 @@ const states={DISABLED:"PWM 未使能",NO_LINK:"遥测断开",NO_SCAN:"等待雷
   ESTOP:"急停锁存",FEEDBACK:"轮速反馈异常锁存",OVERRUN:"控制超时",STALE:"状态过期",READY:"就绪"};
 const directions=Array.from(document.querySelectorAll("#pad [data-dir]"));
 let jogChoice="",jogBusy=false;
+function coverageHint(){
+  if(!lastScan || Date.now()-lastMs.scan>1000)return "等待原始 /scan";
+  const s=lastScan, issues=[];
+  if(s.ranges.length!==361)issues.push("扫描长度异常");
+  if(s.valid<90)issues.push("有效点 "+s.valid+"/90");
+  if(s.missing?.length)issues.push("缺 "+s.missing.slice(0,2).map(a=>a+"°～"+(a+30)+"°").join("、")+
+      (s.missing.length>2?" 等 "+s.missing.length+" 个扇区":""));
+  if(s.scan_time && !(s.scan_time>=.06 && s.scan_time<=.32))issues.push("单圈 "+Math.round(s.scan_time*1000)+" ms");
+  return issues.join(" · ") || "本帧覆盖完整，请查串口 X3 bad / missing";
+}
 function jogBlock(){
   if(!socket?.connected || !car || Date.now()-lastStatus>1200)return "等待桥接服务连接";
   if(car.mode==="observe")return "只读建图";
@@ -58,6 +68,7 @@ function jogBlock(){
   if(car.local_estop || estopArmed)return "急停处理中或已锁定";
   if(!car.live)return "";
   if(!Number.isFinite(car.age) || car.age>.45)return "等待新的 /car/status";
+  if(car.reason==="BLIND")return "扫描覆盖不足 · 点动已拦截 · "+coverageHint();
   if(car.reason==="FEEDBACK")return "轮速反馈异常已锁存 · 需整车断电重启，串口 wheel_fault 记录原因";
   if(car.reason==="ESTOP")return "急停已锁存 · 需整车断电重启";
   if(!["READY","TIMEOUT","NEED_ZERO","RUN_LIMIT"].includes(car.reason))
@@ -152,6 +163,7 @@ function renderCar(){
   light.title=stale?"桥状态过期":dry?"模拟模式":missing?"未收到新鲜的 /car/status":String(car.reason);
   let summary=stale?"桥状态过期":car.local_estop?"急停已锁定":dry?"模拟 · 无实车输出":
     missing?"等待 /car/status":(car.four?"四轮":"两轮")+" · "+(states[car.reason]||car.reason)+" · "+car.status_code+(car.active?" · PWM":"");
+  if(!missing && car.reason==="BLIND" && car.mode==="observe")summary+=" · "+coverageHint();
   if(!stale && !dry && !missing && car.matched===false)summary+=" · 速度发布/订阅 "+car.cmd_publishers+"/"+car.cmd_subscribers;
   const wheels=!stale && !dry && car?.encoder_200ms;
   const stem=$("hStem");
@@ -226,7 +238,7 @@ function startConnect(ioCtor, target){
     connChip.textContent = "连接断开（页面仍在 · 数据冻结）";
     connChip.classList.add("bad");
   });
-  socket.on("survey_hits", pts=>{projected=pts;projectedAt=Date.now();drawScene();});
+  socket.on("survey_hits", pts=>{projected=pts;projectedAt=Date.now();updateScanView();});
   socket.on("pose", m => { lastMs.pose = Date.now(); streamCount.pose++; pose = m; $("poseSrc").textContent = "源:" + (["survey","observe"].includes(routeMode) && m.src==="amcl"?"SLAM":m.src||"?"); drawScene(); });
   socket.on("map", m => { lastMs.map = Date.now(); streamCount.map++; mapInfo = m; drawScene(); });
   socket.on("scan", m => { lastMs.scan = Date.now(); streamCount.scan++; lastScan = m; updateScanView(); });
@@ -270,7 +282,9 @@ setInterval(() => {
   $("offlineState").textContent = !socket?.connected ? "桥断开" : Object.values(stale).some(Boolean) ? "部分断流" : !lastMs.pose ? "等待位姿" : "在线";
   $("offlineState").style.color = !socket?.connected || Object.values(stale).some(Boolean) ? "var(--fail)" : !lastMs.pose ? "var(--warn)" : "var(--ok)";
   $("freezeMs").textContent = "距上一条位姿 " + (lastMs.pose ? (now - lastMs.pose) + " ms" : "—");
-  $("mapAge").textContent = displayMode==="both" && lastScan && (!mapInfo || pose?.src!=="amcl") ? "缺地图或定位 · 雷达视图" : "地图：" + (lastMs.map ? Math.round((now - lastMs.map)/1000) + "s 前" : "—");
+  $("mapAge").textContent=displayMode==="radar"?"2 m × 2 m":lastMs.map?"地图 "+Math.round((now-lastMs.map)/1000)+" s 前":"等待地图";
+  if(stale.scan && $("scanStats").textContent!=="扫描断流"){$("scanStats").textContent="扫描断流";drawScene();}
+  if(projectedAt && now-projectedAt>600){projectedAt=0;projected=[];updateScanView();}
   banner.classList.toggle("show", stale.pose);
   renderCar();
 }, 250);
@@ -454,30 +468,38 @@ function fitCanvas(cv){
   const px = Math.round(s * dpr);
   if (cv.width !== px){ cv.width = px; cv.height = px; }
 }
-function mapLayout(){
-  const scale=Math.min(mapCv.width/mapInfo.width,mapCv.height/mapInfo.height);
-  return {scale,left:(mapCv.width-mapInfo.width*scale)/2,top:(mapCv.height-mapInfo.height*scale)/2};
+// One fixed 2 m viewport, also used before a map arrives and in radar-only mode.
+const SIDE=2;
+function viewOrigin(){
+  return car?.replay && mapInfo?.width===40 && mapInfo.height===40 ? mapInfo.origin : [0,0];
 }
 function w2p(x,y){
-  const {scale,left,top}=mapLayout();
-  const dx=x-mapInfo.origin[0],dy=y-mapInfo.origin[1],a=mapInfo.yaw||0;
-  return [left+(dx*Math.cos(a)+dy*Math.sin(a))*scale/mapInfo.resolution,
-    top+mapInfo.height*scale-(-dx*Math.sin(a)+dy*Math.cos(a))*scale/mapInfo.resolution];
+  const [ox,oy]=viewOrigin();
+  return [(x-ox)*mapCv.width/SIDE,(1-(y-oy)/SIDE)*mapCv.height];
+}
+function inside(x,y){
+  const [ox,oy]=viewOrigin();
+  return x>=ox && x<ox+SIDE && y>=oy && y<oy+SIDE;
 }
 mapCv.addEventListener("click",e=>{
-  if(!mapInfo || displayMode==="radar" || (displayMode==="both" && lastScan && pose?.src!=="amcl"))return;
-  const rect=mapCv.getBoundingClientRect(), {scale,left,top}=mapLayout();
-  const i=Math.floor(((e.clientX-rect.left)*mapCv.width/rect.width-left)/scale);
-  const j=mapInfo.height-1-Math.floor(((e.clientY-rect.top)*mapCv.height/rect.height-top)/scale);
-  if(i<0||j<0||i>=mapInfo.width||j>=mapInfo.height)return;
-  const v=atob(mapInfo.data).charCodeAt(j*mapInfo.width+i)-128;
-  const dx=(i+.5)*mapInfo.resolution,dy=(j+.5)*mapInfo.resolution,a=mapInfo.yaw||0;
-  const x=mapInfo.origin[0]+dx*Math.cos(a)-dy*Math.sin(a);
-  const y=mapInfo.origin[1]+dx*Math.sin(a)+dy*Math.cos(a);
-  $("mapPoint").textContent="map "+x.toFixed(3)+" "+y.toFixed(3)+" m · "+(v<0?"未知":"代价 "+v);
+  const rect=mapCv.getBoundingClientRect(), [ox,oy]=viewOrigin();
+  const x=ox+SIDE*(e.clientX-rect.left)/rect.width;
+  const y=oy+SIDE*(1-(e.clientY-rect.top)/rect.height);
+  let text="("+x.toFixed(3)+", "+y.toFixed(3)+") m";
+  if(mapInfo && displayMode!=="radar"){
+    const dx=x-mapInfo.origin[0],dy=y-mapInfo.origin[1],a=mapInfo.yaw||0;
+    const i=Math.floor((dx*Math.cos(a)+dy*Math.sin(a))/mapInfo.resolution);
+    const j=Math.floor((-dx*Math.sin(a)+dy*Math.cos(a))/mapInfo.resolution);
+    if(i>=0 && j>=0 && i<mapInfo.width && j<mapInfo.height){
+      const v=atob(mapInfo.data).charCodeAt(j*mapInfo.width+i)-128;
+      text+=v<0?" · 未知":" · 代价 "+v;
+    }
+  }
+  $("mapPoint").textContent=text;
 });
 function drawGrid(g){
-  const {scale,left,top}=mapLayout();
+  const scale=mapCv.width*mapInfo.resolution/SIDE;
+  const [left,bottom]=w2p(...mapInfo.origin);
   if(cachedMap!==mapInfo){
     const w=mapInfo.width,h=mapInfo.height,bin=atob(mapInfo.data);
     if(bin.length!==w*h)return;
@@ -497,122 +519,112 @@ function drawGrid(g){
   }
   g.fillStyle="#0A101B";g.fillRect(0,0,mapCv.width,mapCv.height);
   g.imageSmoothingEnabled=false;
-  g.drawImage(offCv,left,top,mapInfo.width*scale,mapInfo.height*scale);
+  g.save();
+  g.translate(left,bottom);
+  g.rotate(-(mapInfo.yaw||0));
+  g.drawImage(offCv,0,-mapInfo.height*scale,mapInfo.width*scale,mapInfo.height*scale);
+  g.restore();
 }
 function drawScene(){
   const g = mapCv.getContext("2d");
   fitCanvas(mapCv);
   if (mapCv.width < 2) return;
-  if (displayMode === "radar" || (lastScan && displayMode==="both" && (!mapInfo || pose?.src!=="amcl"))){
-    drawPolar(g, mapCv);
-    return;
+  const size=mapCv.width, dpr=window.devicePixelRatio||1;
+  g.fillStyle="#0A101B";
+  g.fillRect(0,0,size,size);
+  if(mapInfo && displayMode!=="radar")drawGrid(g);
+  g.save();
+  g.lineWidth=dpr;
+  g.strokeStyle="rgba(156,186,210,.22)";
+  for(let i=1;i<4;i++){
+    const d=i*size/4;
+    g.beginPath();g.moveTo(d,0);g.lineTo(d,size);g.moveTo(0,d);g.lineTo(size,d);g.stroke();
   }
-  // 只地图 / 叠加：先画地图
-  if (mapInfo){
-    drawGrid(g);
-    g.save();
-    if(routeMode==="survey" && mapInfo.width===40 && mapInfo.height===40){
-      const {left,top,scale}=mapLayout(),size=40*scale,d=size*car.clearance/2;
-      g.strokeStyle="#f5dc85";
-      g.lineWidth=1.5;
-      g.setLineDash([6,5]);
-      g.strokeRect(left+d,top+d,size-2*d,size-2*d);
-      g.setLineDash([]);
-      g.strokeStyle="#ffffff";
-      const x=left+size/2,y=top+size/2;
-      g.beginPath();g.moveTo(x-6,y);g.lineTo(x+6,y);g.moveTo(x,y-6);g.lineTo(x,y+6);g.stroke();
-    }
+  g.font=(11*dpr)+"px monospace";
+  g.fillStyle="#a5bed1";
+  const [ox,oy]=viewOrigin();
+  g.fillText(ox.toFixed(1)+", "+oy.toFixed(1),6*dpr,size-6*dpr);
+  g.textAlign="right";
+  g.fillText((ox+SIDE).toFixed(1)+", "+(oy+SIDE).toFixed(1),size-6*dpr,15*dpr);
+  g.textAlign="left";
+  if(routeMode==="survey" && car.clearance){
+    const d=size*car.clearance/SIDE;
+    g.strokeStyle="#f5dc85";
+    g.setLineDash([6,5]);
+    g.strokeRect(d,d,size-2*d,size-2*d);
+    g.setLineDash([]);
+  }
+  const start=car?.start??.8;
+  if(!car?.replay){
+    const [x,y]=w2p(start,start);
+    g.strokeStyle="#fff";
+    g.beginPath();g.moveTo(x-8,y);g.lineTo(x+8,y);g.moveTo(x,y-8);g.lineTo(x,y+8);g.stroke();
+  }
+  if(mapInfo && displayMode!=="radar"){
     g.fillStyle="#78ffe1";
-    g.font=(13*(window.devicePixelRatio||1))+"px sans-serif";
+    g.font=(13*dpr)+"px sans-serif";
     for(const p of mapInfo.places||[]){
+      if(!inside(p.x,p.y))continue;
       const [x,y]=w2p(p.x,p.y);
       g.fillRect(x-3,y-3,6,6);
       g.fillText(p.name,x+6,y-5);
     }
-    g.restore();
-  } else {
-    g.fillStyle = "#0A101B"; g.fillRect(0, 0, mapCv.width, mapCv.height);
-    g.fillStyle = "#5A6A85"; g.font = "12px ui-monospace, monospace";
-    g.fillText("等待地图数据 …", 12, 22);
   }
-  if (mapInfo && pose && pose.src==="amcl"){   // 位姿（最后一条，不外推）
+  g.restore();
+  if(displayMode!=="map")drawScanOverlay(g);
+  if (pose && inside(pose.x,pose.y) && (pose.src==="amcl" || !mapInfo || displayMode==="radar")){   // 位姿（最后一条，不外推）
     const [px, py] = w2p(pose.x, pose.y);
     const mid = cssVar("--mid");
     g.save();
-    g.translate(px, py); g.rotate((mapInfo.yaw||0)-pose.theta);
+    g.translate(px, py); g.rotate(-pose.theta);
     g.fillStyle = mid; g.strokeStyle = mid; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(7, 0); g.lineTo(-4, 4.5); g.lineTo(-4, -4.5); g.closePath();
     g.fill(); g.restore();
     g.strokeStyle = "rgba(63,193,201,0.45)";
     g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.stroke();
   }
-  if (displayMode === "both") drawScanOverlay(g);   // 叠加：雷达点画在地图上
+
 }
 // Float32 scan values can represent exactly 200 mm as 0.20000000298 m.
 const closeReturn=r=>Number.isFinite(r) && r>0 && r<=.2+1e-6;
 let hiddenBeams=new Set();
+function useProjection(){
+  return ["survey","observe"].includes(routeMode) && (!!mapInfo || projectedAt>0 || pose?.src==="amcl");
+}
+function framePoints(){
+  if(!lastScan || Date.now()-lastMs.scan>1000)return [];
+  if(useProjection())return Date.now()-projectedAt<=600 ? projected.filter(p=>inside(p[0],p[1])) : [];
+  const s=lastScan,start=car?.start??.8;
+  const p=pose||{x:start,y:start,theta:0};
+  const pts=[];
+  for(let i=0;i<s.ranges.length;i++){
+    const r=s.ranges[i];
+    if(hiddenBeams.has(i) || !(r>0 && r>=(s.range_min??.05) && r<=s.range_max))continue;
+    const a=s.angle_min+i*s.angle_increment+p.theta;
+    const x=p.x+r*Math.cos(a), y=p.y+r*Math.sin(a);
+    if(inside(x,y))pts.push([x,y,r]);
+  }
+  return pts;
+}
 function updateScanView(){
   if(!lastScan)return;
-  const s=lastScan, clean=$("denoise").checked;
-  hiddenBeams=new Set(clean ? s.isolated : []);
-  const nearest=Number.isFinite(s.nearest) ? s.nearest.toFixed(4)+" m" : "—";
-  const count=clean ? "隐藏 "+hiddenBeams.size+" / "+s.valid+" 点" : "原始 "+s.valid+" 点";
-  const close=closeReturn(s.nearest);
-  $("scanStats").style.color=close?"var(--stem)":"";
-  const projectedView=displayMode==="both" && ["survey","observe"].includes(routeMode) && mapInfo && pose?.src==="amcl";
-  $("scanStats").textContent=(projectedView?(Date.now()-projectedAt>600?"等待投影":"框内 "+projected.length+" 点")+" · 全周":count)+" · 最近 "+nearest+(close?" · 近障 ≤ 0.20 m":"");
+  hiddenBeams=new Set($("denoise").checked ? lastScan.isolated : []);
+  $("denoise").parentElement.hidden=!!useProjection();
+  const points=framePoints();
+  const nearest=Math.min(...points.map(p=>p[2]));
+  const near=closeReturn(nearest);
+  $("scanStats").style.color=near?"var(--stem)":"";
+  $("scanStats").textContent=(useProjection() && !projectedAt?"等待投影":(useProjection()?"框内 ":"估计 ")+points.length+" 点")+
+    (Number.isFinite(nearest)?" · 最近 "+nearest.toFixed(3)+" m":"")+(near?" · 近障":"");
   drawScene();
 }
 $("denoise").onchange=updateScanView;
-function showBeam(s,i){
-  const r=s.ranges[i];
-  return !hiddenBeams.has(i) && Number.isFinite(r) && r>0 && r>=(s.range_min ?? .05) && r<=s.range_max;
-}
 function drawScanOverlay(g){
-  if (!mapInfo || !pose || pose.src!=="amcl" || !lastScan) return;
-  const s = lastScan, mid = cssVar("--mid"), near=cssVar("--stem");
-  if(["survey","observe"].includes(routeMode)){
-    if(Date.now()-projectedAt>600)return;
-    for(const [x,y,r] of projected){
-      const [px,py]=w2p(x,y);
-      g.fillStyle=closeReturn(r)?near:mid;
-      g.fillRect(px-1.5,py-1.5,3,3);
-    }
-    return;
-  }
-  const n = s.ranges.length, step = Math.max(1, Math.floor(n / 1400));
-  for (let i = 0; i < n; i += step){
-    const r = s.ranges[i];
-    if (!showBeam(s,i)) continue;
-    const a = s.angle_min + i * s.angle_increment + pose.theta;   // 雷达系 → 世界系
-    const wx = pose.x + r * Math.cos(a), wy = pose.y + r * Math.sin(a);
-    const [px, py] = w2p(wx, wy);
-    if (px < 0 || py < 0 || px >= mapCv.width || py >= mapCv.height) continue;
-    g.fillStyle = closeReturn(r) ? near : mid;
-    g.fillRect(px - 1, py - 1, 2, 2);
-  }
-}
-function drawPolar(g, cv){
-  g.fillStyle = "#0A101B"; g.fillRect(0, 0, cv.width, cv.height);
-  const cx = cv.width / 2, cy = cv.height / 2;
-  const R = Math.max(1,Math.min(cx, cy) - 8);
-  g.strokeStyle = "rgba(132,148,176,0.25)"; g.lineWidth = 1;
-  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
-  g.beginPath(); g.arc(cx, cy, R/2, 0, Math.PI * 2); g.stroke();
-  if (!lastScan){
-    g.fillStyle = "#5A6A85"; g.font = "12px ui-monospace, monospace";
-    g.fillText("等待 /scan …", cx - 44, cy);
-    return;
-  }
-  const s = lastScan, n = s.ranges.length, step = Math.max(1, Math.floor(n / 1400));
-  const scale = R / Math.max(s.range_max, 1e-6);
-  const mid=cssVar("--mid"), near=cssVar("--stem");
-  for (let i = 0; i < n; i += step){
-    const r = s.ranges[i];
-    if (!showBeam(s,i)) continue;
-    const a = s.angle_min + i * s.angle_increment;
-    g.fillStyle = closeReturn(r) ? near : mid;
-    g.fillRect(cx + r * scale * Math.cos(a) - 1, cy - r * scale * Math.sin(a) - 1, 2, 2);
+  const mid=cssVar("--mid"),near=cssVar("--stem"),d=1.7*(window.devicePixelRatio||1);
+  for(const [x,y,r] of framePoints()){
+    const [px,py]=w2p(x,y);
+    g.fillStyle=closeReturn(r)?near:mid;
+    g.fillRect(px-d,py-d,2*d,2*d);
   }
 }
 // 容器尺寸变化时重画（布局固定不裁切的关键；观察 #mapBox 而非画布，避免自触发环）

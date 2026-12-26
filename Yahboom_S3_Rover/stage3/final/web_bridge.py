@@ -18,6 +18,7 @@ from flask import Flask, Response, send_from_directory, request
 from flask_socketio import SocketIO
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]/"host"))
+from arena import START, anchor, transform_origin
 from control import REASONS, Controller, DryBus, RosBus, offline, translate
 
 os.environ.setdefault("ROS_DOMAIN_ID","20")
@@ -216,6 +217,9 @@ def scan_view(scan, previous=None):
     out=dict(scan)
     del out["_received"]
     out.update(valid=len(points),nearest=min((ranges[i] for i in points),default=None),isolated=[])
+    if n==361:
+        seen={(i%360)//30 for i in points}
+        out["missing"]=[i*30-180 for i in range(12) if i not in seen]
     if n<5 or not math.isfinite(step) or step<=0:
         return out
     # X3 has 361 slots, with -pi and +pi at the same physical angle.
@@ -255,6 +259,7 @@ class Bridge:
         self.encoder_window=deque(maxlen=30)
         self.car=None
         self.last_gate=None
+        self.odom_anchor = None
         self.amcl_at = -math.inf
         self.latest = {}          # 各源最新值（stash）
         self.counters = {}        # 各源计数（sender 线程折算 hz）
@@ -285,7 +290,13 @@ class Bridge:
         if not self._odom_logged:
             log.info("位姿源：%s 首条收到（odom 回退）", ODOM_TOPIC)
             self._odom_logged = True
-        self.latest["pose"] = self._pose_pack(msg, src="odom")
+        m = self._pose_pack(msg, src="odom")
+        if all(math.isfinite(m[k]) for k in ("x","y","theta")):
+            if self.odom_anchor is None:
+                self.odom_anchor=anchor(m["x"],m["y"],m["theta"])
+            m["x"],m["y"],m["theta"],_=transform_origin(self.odom_anchor,
+                                                        (m["x"],m["y"],m["theta"],0.))
+            self.latest["pose"]=m
         self.counters["pose"] = self.counters.get("pose", 0) + 1
 
     @staticmethod
@@ -365,6 +376,7 @@ class Bridge:
                      len(msg.ranges), msg.range_max)
         self.latest["scan"] = {
             "_received": time.monotonic(), "frame_id": getattr(getattr(msg,"header",None),"frame_id",""),
+            "scan_time": float(getattr(msg,"scan_time",0.)),
             "range_min": float(getattr(msg,"range_min",.05)),
             "angle_min": float(msg.angle_min), "angle_increment": float(msg.angle_increment),
             "range_max": float(msg.range_max), "ranges": [float(r) if math.isfinite(r) else 0.0 for r in msg.ranges]}
@@ -539,7 +551,7 @@ def current():
         i=code&255
         s.update(status_code=code,reason=REASONS[i] if i<len(REASONS) else "UNKNOWN",
                  active=bool(code&256),four=bool(code&512),age=round(time.monotonic()-at,3))
-    return dict(s,mode=mode,group=group,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
+    return dict(s,mode=mode,group=group,start=START,replay=replay_only,clearance=adapter.bus.clearance if mode=="survey" else None,camera=IMAGE_TOPIC if raw_camera else cam_topic,
                 encoder_200ms=bridge.wheels())
 
 def event(kind,**fields):
@@ -768,7 +780,7 @@ def main():
         except ValueError as exc:
             p.error(str(exc))
         mode="survey"
-        POSE_TOPIC,SCAN_TOPIC="/mapping_pose","/mapping_scan"
+        POSE_TOPIC,SCAN_TOPIC="/mapping_pose","/scan"
         if MAP_TOPIC!="/global_costmap/costmap":
             p.error("限域模式请取消 MAP_TOPIC 覆盖")
     if args.observe:
@@ -776,7 +788,7 @@ def main():
             p.error("--observe is read-only, omit control flags")
         mode="observe"
         POSE_TOPIC=os.getenv("POSE_TOPIC","/mapping_pose")
-        SCAN_TOPIC=os.getenv("SCAN_TOPIC","/mapping_scan")
+        SCAN_TOPIC=os.getenv("SCAN_TOPIC","/scan")
     from werkzeug.serving import make_server
     # Reserve the port before enabling any real publisher.
     server=make_server("127.0.0.1",BRIDGE_PORT,app,threaded=True)

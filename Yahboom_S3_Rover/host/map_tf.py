@@ -6,7 +6,8 @@ import math
 import os
 from pathlib import Path
 
-from calibrate import delta, pose, scan_stats, stamp, summarize, wrap
+from calibrate import delta, pose, stamp, summarize, wrap
+from arena import anchor
 
 
 def load_scales(profile):
@@ -26,6 +27,14 @@ def integrate(current, previous, raw, scales):
     a = w + dw/2
     return (x + dx*math.cos(a) - dy*math.sin(a),
             y + dx*math.sin(a) + dy*math.cos(a), wrap(w + dw))
+
+
+def usable_for_mapping(msg):
+    # A sector with no returns stays unknown. Motion still requires scan_stats()
+    # and the independent MCU interlock, including all twelve sectors.
+    return (msg.header.frame_id == "laser_frame" and len(msg.ranges) == 361
+            and .06 <= msg.scan_time <= .32 and .017 < msg.angle_increment < .018
+            and sum(.05 <= r <= 12 for r in msg.ranges) >= 90)
 
 
 def main():
@@ -53,6 +62,7 @@ def main():
     buffer = Buffer()
     listener = TransformListener(buffer, node)
     scans = node.create_publisher(LaserScan, "/mapping_scan", qos_profile_sensor_data)
+    partial = node.create_publisher(LaserScan, "/survey/partial_scan", qos_profile_sensor_data)
     local = node.create_publisher(PoseWithCovarianceStamped, "/survey/odom", 1)
     poses = node.create_publisher(PoseWithCovarianceStamped, "/mapping_pose", 1)
 
@@ -66,8 +76,9 @@ def main():
 
     x, y, z, a = args.laser
     at = node.get_clock().now().to_msg()
-    static.sendTransform([tf("base_footprint", "base_link", at, 0., 0., 0., 0.),
-                          tf("base_link", "laser_frame", at, x/1000, y/1000, z/1000, math.radians(a))])
+    mounts = [tf("base_footprint", "base_link", at, 0., 0., 0., 0.),
+                          tf("base_link", "laser_frame", at, x/1000, y/1000, z/1000, math.radians(a))]
+    static.sendTransform(mounts)
     current = (0., 0., 0.)
     last = None
     last_time = None
@@ -98,16 +109,33 @@ def main():
         local.publish(m)
 
     def laser(msg):
-        if not scan_stats(msg)[0] or not -.1 <= now()-stamp(msg) <= .55:
+        if (msg.header.frame_id!="laser_frame" or len(msg.ranges)!=361
+                or not .017 < msg.angle_increment < .018 or not -.1 <= now()-stamp(msg) <= .55):
             return
         if args.reverse_scan:
             msg.ranges = msg.ranges[::-1]
             if len(msg.intensities):
                 msg.intensities = msg.intensities[::-1]
-        scans.publish(msg)
+        if usable_for_mapping(msg):
+            scans.publish(msg)
+        else:
+            # Display only. Never make sparse or mistimed frames motion inputs.
+            partial.publish(msg)
+
+    locked = False
 
     def show_pose():
+        nonlocal locked
         try:
+            if not locked:
+                initial = buffer.lookup_transform("slam_map", "odom", Time())
+                if not -.6 <= now()-stamp(initial) <= .5:
+                    return
+                v, q = initial.transform.translation, initial.transform.rotation
+                x0, y0, yaw0 = anchor(v.x, v.y, 2*math.atan2(q.z, q.w))
+                static.sendTransform(mounts+[tf("map", "slam_map", initial.header.stamp, x0, y0, 0., yaw0)])
+                locked = True
+                return
             t = buffer.lookup_transform("map", "base_footprint", Time())
         except TransformException:
             return

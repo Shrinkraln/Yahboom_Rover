@@ -14,6 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from check_scan import spread
 import costmap as cm
 from control import RosBus, ZERO
+from arena import anchor, transform_origin
+from map_tf import usable_for_mapping
+from calibrate import scan_stats
 from survey import SurveyBus, check_path, clearance_mm, segment, survey_plan
 
 
@@ -49,18 +52,38 @@ class Square(unittest.TestCase):
                 self.assertEqual(f["grid"][20,20],0)
                 np.testing.assert_array_equal(f["cost"],cost)
 
+    def test_initial_offset_and_frame_rotation(self):
+        for yaw in [0,math.pi/2,-.6]:
+            t=anchor(2.,-3.,yaw)
+            start=transform_origin(t,(2.,-3.,yaw,.05))
+            np.testing.assert_allclose(start,(.8,.8,0.,.05),atol=1e-9)
+            end=transform_origin(t,(2.+math.cos(yaw),-3.+math.sin(yaw),yaw,.05))
+            np.testing.assert_allclose(end,(1.8,.8,0.,.05),atol=1e-9)
+
+    def test_partial_scan_does_not_enable_motion(self):
+        s=NS(header=NS(frame_id="laser_frame"),ranges=[2.]*361,
+             scan_time=.125,angle_increment=math.pi/180)
+        s.ranges[90:120]=[0.]*30
+        self.assertTrue(usable_for_mapping(s))
+        self.assertFalse(scan_stats(s)[0])
+        s.scan_time=.6
+        self.assertFalse(usable_for_mapping(s))
+
     def test_projection(self):
         self.assertEqual(clearance_mm(250,100),.35)
-        for r,m in [(0,100),(250,0),(800,200)]:
+        for r,m in [(0,100),(250,0),(700,100)]:
             with self.assertRaises(ValueError):
                 clearance_mm(r,m)
         for a in (0,math.pi/2,math.pi,-math.pi/2):
-            x,y=.66*math.cos(a),.66*math.sin(a)
+            x,y=1+.66*math.cos(a),1+.66*math.sin(a)
             with self.assertRaises(ValueError):
                 segment(x,y,a,(.08,0,0),.30)
             segment(x,y,a,(-.08,0,0),.30)
         with self.assertRaises(ValueError):
-            segment(0,.72,0,(0,0,.3),.30)
+            segment(1,1.72,0,(0,0,.3),.30)
+        segment(1.59,.8,0,(.08,0,0),.30)
+        with self.assertRaises(ValueError):
+            segment(.37,.8,0,(-.08,0,0),.30)
         with self.assertRaises(ValueError):
             survey_plan("前进 1001 毫秒")
 
@@ -69,12 +92,12 @@ class Square(unittest.TestCase):
             return NS(header=NS(frame_id=frame),pose=NS(pose=NS(position=NS(x=x,y=y),
                       orientation=NS(z=0.,w=1.))))
         m=NS(header=NS(frame_id="map"),info=NS(width=40,height=40,resolution=.05,
-             origin=NS(position=NS(x=2.,y=1.),orientation=NS(w=1.))),data=[0]*1600)
+             origin=NS(position=NS(x=0.,y=0.),orientation=NS(w=1.))),data=[0]*1600)
         s=NS(header=NS(frame_id="laser_frame"),ranges=[2.]*361,scan_time=.125)
         odom=pose("odom",0.,0.)
-        args=(m,pose("map",3.,2.),odom,s,(.08,0,0),.30)
+        args=(m,pose("map",.8,.8),odom,s,(.08,0,0),.30)
         check_path(*args)
-        for cell, value in [(820,-1),(826,100)]:
+        for cell, value in [(656,-1),(662,100)]:
             m.data[cell]=value
             with self.assertRaises(ValueError):
                 check_path(*args)

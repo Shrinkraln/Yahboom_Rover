@@ -6,7 +6,7 @@
 
 ## 上位机点动建图、保存与地点标注（固定 2 m × 2 m）
 
-本阶段不需要重新烧录。只启动一个 Agent，停止旧看板、探索脚本、其他速度源及同话题的 Nav2 代价地图。把车放在正方形中心，先标出四条边，启动至锁定起点期间保持静止。只在无台阶、无人员和无易碎物的平地上操作，准备硬件断电。先确认轮向、编码器、急停和实际制动距离。未验证前用 --observe 只读检查。软件围栏依赖定位和余量估算，不能保证打滑、失联、定位错误或外部速度源下的物理边界。
+本阶段不需要重新烧录。只启动一个 Agent，停止旧看板、探索脚本、其他速度源及同话题的 Nav2 代价地图。把车放在离图左边、下边各 0.8 m 的起点，朝图右方，先标出四条边，启动至锁定起点期间保持静止。只在无台阶、无人员和无易碎物的平地上操作，准备硬件断电。先确认轮向、编码器、急停和实际制动距离。未验证前用 --observe 只读检查。软件围栏依赖定位和余量估算，不能保证打滑、失联、定位错误或外部速度源下的物理边界。
 
 每个终端从 Yahboom_S3_Rover 执行，先设置环境。
 
@@ -32,7 +32,7 @@ read -rp "输入实测 X Y Z（mm）和偏航角（度），空格分隔 " X Y Z
 bash tools/map.sh preview --laser "$X" "$Y" "$Z" "$A"
 ```
 
-3. 等终端二打印“锁定起点”。终端三在项目根目录启动原 Dashboard，浏览器打开 http://127.0.0.1:5000 。R 是车心、雷达中心分别到最远车体外缘距离中较大者。M 包括最坏制动滑行、通信与控制延时对应的位移、定位和打滑误差。程序下限分别为 185、50 mm，合计必须小于 1000 mm，下限不能代替测量。
+3. 等终端二打印“锁定起点”。终端三在项目根目录启动原 Dashboard，浏览器打开 http://127.0.0.1:5000 。R 是车心、雷达中心分别到最远车体外缘距离中较大者。M 包括最坏制动滑行、通信与控制延时对应的位移、定位和打滑误差。程序下限分别为 185、50 mm，合计必须小于 800 mm，下限不能代替测量。
 
 ```bash
 read -rp "输入实测 R M（mm），空格分隔 " R M
@@ -45,9 +45,9 @@ read -rp "输入实测 R M（mm），空格分隔 " R M
 
 **保存与清理**
 
-- SLAM 保留全视野 /map 辅助匹配，第一次收到有效地图和 map 到 odom 的变换时锁定起点。/survey/map 以该点为中心，沿 map 的 x、y 轴各保留正负 1 m，分辨率 5 cm。底图扩展后裁剪位置不随车移动。/survey/hits 只发布框内投影点，/scan、/mapping_scan 保留全周。
+- SLAM 保留全视野 /map 辅助匹配，启动时把车心锁定在 (0.8, 0.8) m，车头沿 +x。/survey/map 沿 map 的 x、y 轴各保留 [0, 2) m，分辨率 5 cm。底图扩展后裁剪位置不随车移动。/survey/hits 只发布框内投影点，/scan、/mapping_scan 保留全周。
 - 首张图和之后每 10 秒更新 maps_local/本轮目录/map.npz，正常退出再保存。grid 是静态底图，cost 是同一时刻包含临时层的代价图，另含 origin、radius 和 saved_unix。只写入 40 × 40 范围。停车后执行 `ros2 service call /rover/save_survey std_srvs/srv/Trigger '{}'`，返回单独的 saved-... 目录，后续自动保存不会覆盖该目录。需要标准 PGM/YAML 时，`bash tools/map.sh save` 会先请求上述快照，然后另存裁剪后的静态底图。检查服务返回 success。快照不能恢复 SLAM 位姿图或重定位。
-- 代价图是本项目的预览节点，使用 nav_msgs/OccupancyGrid。未知为 -1，空地为 0，膨胀为 1～99，障碍为 100。默认 0.30 m 线性膨胀仅用于观察，未测车体安全半径。与 MCU 的 0.20 m 保护相互独立。叠加视图使用整圈时间戳对应的雷达 TF。只雷达模式仍能看到框外回波。
+- 代价图是本项目的预览节点，使用 nav_msgs/OccupancyGrid。未知为 -1，空地为 0，膨胀为 1～99，障碍为 100。默认 0.30 m 线性膨胀仅用于观察，未测车体安全半径。与 MCU 的 0.20 m 保护相互独立。叠加视图使用整圈时间戳对应的雷达 TF。地图、雷达和叠加都只显示固定 2 m 方框。检查全周原始数据用 tools/check_scan.py。结构和周期正常、有效点达到 90 但有缺失扇区的扫描可参与建图，点动仍要求全部 12 个扇区有效。
 - 临时回波在后续累计 5 秒有效观测后过期，间隔超过 0.55 秒不累计。可执行 `ros2 service call /rover/clear_dynamic std_srvs/srv/Trigger '{}'` 清除临时层。新回波可立即重新标记。SLAM 已写入底图的物体仍会显示，采图时尽量移开临时杂物。
 - 默认看板订阅 /global_costmap/costmap，旧流程可用环境变量 MAP_TOPIC=/map。回放时先退出在线建图和看板，以免混合坐标系。
 
@@ -229,7 +229,7 @@ read -rp "雷达 x y z（毫米）及偏航（度），空格分开 " X Y Z A
 bash tools/map.sh calibration_local/tile01/scales.json --laser "$X" "$Y" "$Z" "$A"
 ```
 
-必要时在命令末尾加 --reverse-scan。不要同时启用重复 TF、AMCL 或另一套建图节点。TF 依次是 map、odom、base_footprint、base_link、laser_frame。slam_toolbox 负责 map 到 odom，map_tf.py 提供其余变换。base_link 在此平面模型中与 base_footprint 重合。检查 /mapping_scan 和 /mapping_pose，旧 /scan 不改变。里程计时间跳变或严重中断会停止建图进程。
+必要时在命令末尾加 --reverse-scan。不要同时启用重复 TF、AMCL 或另一套建图节点。TF 依次是 map、slam_map、odom、base_footprint、base_link、laser_frame。slam_toolbox 负责 slam_map 到 odom，map_tf.py 提供其余变换。base_link 在此平面模型中与 base_footprint 重合。检查 /mapping_scan 和 /mapping_pose，旧 /scan 不改变。里程计时间跳变或严重中断会停止建图进程。
 
 关闭旧看板后，用以下命令在原页面看地图和定位。原有定位栏沿用 AMCL 的显示路径，数据来自 SLAM 的地图坐标位姿。叠加图使用雷达 TF，安装偏移和朝向请用 RViz 核对。
 

@@ -23,7 +23,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 sleep 1
 if ! kill -0 "$tf_pid" 2>/dev/null; then wait "$tf_pid"; exit 1; fi
-"$(ros2 pkg prefix slam_toolbox)/lib/slam_toolbox/async_slam_toolbox_node" --ros-args -r __node:=slam_toolbox --params-file "$root/config/rover_slam.yaml" &
+"$(ros2 pkg prefix slam_toolbox)/lib/slam_toolbox/async_slam_toolbox_node" --ros-args -r __node:=slam_toolbox -r /map:=/slam/full_map --params-file "$root/config/rover_slam.yaml" &
 slam_pid=$!
 folder="$root/maps_local/$(date +%Y%m%d-%H%M%S)-$$"
 /usr/bin/python3 -s "$root/host/costmap.py" record "$folder" &

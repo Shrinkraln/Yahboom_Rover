@@ -3,12 +3,13 @@ import math
 import time
 
 from calibrate import scan_stats, stamp
+from arena import START, SIDE, SIZE, RES
 from control import RosBus, ZERO, offline
 
 
 def clearance_mm(radius, margin):
-    if radius < 185 or margin < 50 or radius+margin >= 1000:
-        raise ValueError("外廓半径至少 185 mm，停车和误差余量至少 50 mm，合计须小于 1 m")
+    if radius < 185 or margin < 50 or radius+margin >= round(START*1000):
+        raise ValueError("外廓半径至少 185 mm，停车和误差余量至少 50 mm，合计须小于 800 mm")
     return (radius+margin)/1000.
 
 
@@ -35,7 +36,7 @@ def segment(x, y, yaw, velocity, clearance):
     # on each frame. A circumscribed disc covers the entire rotation.
     ex = x + vx*math.cos(yaw) - vy*math.sin(yaw)
     ey = y + vy*math.cos(yaw) + vx*math.sin(yaw)
-    if not max(abs(x),abs(y),abs(ex),abs(ey)) < 1-clearance:
+    if not all(clearance < z < SIDE-clearance for z in (x,y,ex,ey)):
         raise ValueError("接近 2 m 边界，车体或预计行程侵入预留区")
     return ex, ey
 
@@ -44,12 +45,12 @@ def check_path(area, pose, odom, scan, velocity, clearance):
     i = area.info
     if (area.header.frame_id != "map" or (i.width,i.height) != (40,40)
             or len(area.data) != 1600 or not abs(i.resolution-.05) < 1e-6
-            or not abs(i.origin.orientation.w-1) < 1e-5):
+            or not abs(i.origin.orientation.w-1) < 1e-5
+            or not math.hypot(i.origin.position.x,i.origin.position.y) < 1e-6):
         raise ValueError("缺少固定 2 m 建图区域")
     x, y, a = xy_heading(pose, "map")
-    x -= i.origin.position.x+1
-    y -= i.origin.position.y+1
     u, v, b = xy_heading(odom, "odom")
+    u, v = u+START, v+START
     if math.hypot(x-u,y-v) > .12 or math.cos(a-b) < math.cos(math.radians(15)):
         raise ValueError("SLAM 与起点里程计偏差过大，停止复核")
     segment(u,v,b,velocity,clearance)
@@ -59,7 +60,7 @@ def check_path(area, pose, odom, scan, velocity, clearance):
         raise ValueError("全周雷达覆盖异常或净空不足")
     for j in range(6):
         px, py = x+(ex-x)*j/5, y+(ey-y)*j/5
-        cell = math.floor((py+1)*20)*40 + math.floor((px+1)*20)
+        cell = math.floor(py/RES)*SIZE + math.floor(px/RES)
         if not 0 <= area.data[cell] <= 25:
             raise ValueError("预计中心路径尚未探明或已占据")
     # Distance from each mapped obstacle to the swept centre line, including
@@ -69,7 +70,7 @@ def check_path(area, pose, odom, scan, velocity, clearance):
     for k, value in enumerate(area.data):
         if value < 65:
             continue
-        ox, oy = (k%40+.5)*.05-1-x, (k//40+.5)*.05-1-y
+        ox, oy = (k%SIZE+.5)*RES-x, (k//SIZE+.5)*RES-y
         t = min(1., max(0., (ox*dx+oy*dy)/d2)) if d2 else 0.
         if math.hypot(ox-t*dx, oy-t*dy) <= clearance+.036:
             raise ValueError("底图障碍距预计路径过近")

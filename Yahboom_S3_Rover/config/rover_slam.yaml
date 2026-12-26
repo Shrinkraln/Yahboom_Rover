@@ -3,7 +3,7 @@ slam_toolbox:
     use_sim_time: false
     mode: mapping
     solver_plugin: solver_plugins::CeresSolver
-    map_frame: map
+    map_frame: slam_map
     odom_frame: odom
     base_frame: base_footprint
     scan_topic: /mapping_scan
