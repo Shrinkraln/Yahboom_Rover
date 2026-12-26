@@ -73,3 +73,5 @@ export ROS_DOMAIN_ID=20
 </details>
 
 [安装依赖、排查重影、精细校准和标注地点](MAPPING_REFERENCE.md)
+
+建图结束后，请看[定点导航与离线模拟](NAVIGATION.md)。实车导航启动前需回到原起点和初始方向。

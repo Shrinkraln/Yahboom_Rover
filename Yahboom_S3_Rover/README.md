@@ -1,5 +1,7 @@
 # 亚博 ESP32-S3 四轮麦克纳姆小车 · Stage3 电机诊断版
 
+[建图后定点导航](docs/NAVIGATION.md) · 无需 ROS 即可先运行 `bash tools/navigate.sh demo`，在原看板上选点、预览和模拟绕障。
+
 **能连接但不转或方向异常，请先看 [电机排查步骤](docs/MOTOR_CHECK.md)。** 四轮默认前馈补偿调整为 512，上限保持 650。已有工程需核对实际 sdkconfig。新增串口 wheel_diag 和看板中文状态提示。
 
 默认配置为 lab2 四路独立电机和四路编码器，按 X 型滚子安装。ESP32-S3 负责轮速、里程计、X3 Pro 和停车保护。独立 WiFi 相机继续发原来的 ROS 2 图像话题。上位机运行 micro-ROS Agent 和网关，通过浏览器或 MCP 提交单步指令。API Key 只在上位机读取。
