@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from check_scan import spread
 import costmap as cm
 from control import RosBus, ZERO
-from arena import anchor, transform_origin
+from arena import anchor, transform_origin, survey_pose
 from map_tf import usable_for_mapping, orient_scan
 from calibrate import scan_stats
 from survey import SurveyBus, check_path, clearance_mm, segment, survey_plan
@@ -77,9 +77,32 @@ class Square(unittest.TestCase):
         for yaw in [0,math.pi/2,-.6]:
             t=anchor(2.,-3.,yaw)
             start=transform_origin(t,(2.,-3.,yaw,.05))
-            np.testing.assert_allclose(start,(.8,.8,0.,.05),atol=1e-9)
+            np.testing.assert_allclose(start,(.8,.8,math.pi/2,.05),atol=1e-9)
             end=transform_origin(t,(2.+math.cos(yaw),-3.+math.sin(yaw),yaw,.05))
-            np.testing.assert_allclose(end,(1.8,.8,0.,.05),atol=1e-9)
+            np.testing.assert_allclose(end,(.8,1.8,math.pi/2,.05),atol=1e-9)
+
+    def test_physical_map_and_odom(self):
+        t=anchor(0.,0.,0.)
+        for odom, expected in [
+                ((.2,0.,0.),(.8,1.,math.pi/2)),
+                ((0.,.2,0.),(.6,.8,math.pi/2)),
+                ((0.,-.2,0.),(1.,.8,math.pi/2)),
+                ((-.2,0.,0.),(.8,.6,math.pi/2)),
+                ((.2,.1,-math.pi/2),(.7,1.,0.))]:
+            np.testing.assert_allclose(survey_pose(*odom),expected,atol=1e-9)
+            np.testing.assert_allclose(transform_origin(t,(*odom,.05))[:3],expected,atol=1e-9)
+        # Actual SLAM crop: front and left returns occupy different map axes.
+        data=np.zeros((80,80),dtype=np.int8)
+        data[40,48],data[46,40]=100,75
+        grid=cm.crop(data,transform_origin(t,(-2.,-2.,0.,.05)),(0.,0.,0.,.05))
+        self.assertEqual(grid[24,15],100)
+        self.assertEqual(grid[16,9],75)
+        # Left and rear edges are closer than the right and front edges.
+        for u,v,cmd in [(0.,.45,(0,.08,0)),(-.45,0.,(-.08,0,0))]:
+            with self.assertRaisesRegex(ValueError,"边界"):
+                segment(*survey_pose(u,v,0.),cmd,.30)
+        segment(*survey_pose(.45,0.,0.),(.08,0,0),.30)
+        segment(*survey_pose(0.,-.45,0.),(0,-.08,0),.30)
 
     def test_partial_scan_does_not_enable_motion(self):
         s=NS(header=NS(frame_id="laser_frame"),ranges=[2.]*361,
@@ -109,16 +132,19 @@ class Square(unittest.TestCase):
             survey_plan("前进 1001 毫秒")
 
     def test_path(self):
-        def pose(frame,x,y):
+        def pose(frame,x,y,yaw=0.):
             return NS(header=NS(frame_id=frame),pose=NS(pose=NS(position=NS(x=x,y=y),
-                      orientation=NS(z=0.,w=1.))))
+                      orientation=NS(z=math.sin(yaw/2),w=math.cos(yaw/2)))))
         m=NS(header=NS(frame_id="map"),info=NS(width=40,height=40,resolution=.05,
              origin=NS(position=NS(x=0.,y=0.),orientation=NS(w=1.))),data=[0]*1600)
         s=NS(header=NS(frame_id="laser_frame"),ranges=[2.]*361,scan_time=.125)
         odom=pose("odom",0.,0.)
-        args=(m,pose("map",.8,.8),odom,s,(.08,0,0),.30)
+        args=(m,pose("map",.8,.8,math.pi/2),odom,s,(.08,0,0),.30)
         check_path(*args)
-        for cell, value in [(656,-1),(662,100)]:
+        with self.assertRaisesRegex(ValueError,"偏差"):
+            check_path(m,pose("map",.8,.8),odom,s,(.08,0,0),.30)
+        check_path(m,pose("map",.6,1.1,math.pi/2),pose("odom",.3,.2),s,(.08,0,0),.30)
+        for cell, value in [(656,-1),(17*40+16,-1),(23*40+16,100)]:
             m.data[cell]=value
             with self.assertRaises(ValueError):
                 check_path(*args)

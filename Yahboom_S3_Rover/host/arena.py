@@ -1,7 +1,8 @@
-"""Fixed 2 m workspace. The initial heading defines +X and left defines +Y."""
+"""Fixed 2 m workspace. Map +X is right, +Y is up. Start facing +Y."""
 import math
 
 START = .8
+START_YAW = math.pi / 2
 SIDE = 2.
 SIZE = 40
 RES = SIDE/SIZE
@@ -9,8 +10,14 @@ RES = SIDE/SIZE
 
 def anchor(tx, ty, yaw):
     """Transform from the SLAM frame to map, given the first odom pose in SLAM."""
-    c, s = math.cos(yaw), math.sin(yaw)
-    return START-c*tx-s*ty, START+s*tx-c*ty, -yaw
+    angle = START_YAW - yaw
+    c, s = math.cos(angle), math.sin(angle)
+    return START-c*tx+s*ty, START-s*tx-c*ty, angle
+
+
+def survey_pose(forward, left, yaw):
+    """Start-relative /survey/odom to physical map (metres, radians)."""
+    return START-left, START+forward, START_YAW+yaw
 
 
 def transform_origin(transform, geometry):

@@ -79,7 +79,13 @@ class Panels(unittest.TestCase):
         self.assertAlmostEqual(w.bridge.latest["pose"]["y"],.8)
         pos.x+=.5
         w.bridge.on_odom(od)
-        self.assertAlmostEqual(w.bridge.latest["pose"]["x"],1.3)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["theta"],math.pi/2)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["x"],.8)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["y"],1.3)
+        pos.y+=.2
+        w.bridge.on_odom(od)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["x"],.6)
+        self.assertAlmostEqual(w.bridge.latest["pose"]["y"],1.3)
 
     def test_raw_clockwise_and_projected_hits(self):
         m=NS(header=NS(frame_id="laser_frame"), angle_min=-math.pi,

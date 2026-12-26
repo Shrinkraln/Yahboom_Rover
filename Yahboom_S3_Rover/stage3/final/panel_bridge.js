@@ -518,6 +518,7 @@ const SIDE=2;
 function viewOrigin(){
   return car?.replay && mapInfo?.width===40 && mapInfo.height===40 ? mapInfo.origin : [0,0];
 }
+// Physical map: bottom-left origin, +X right and +Y up. Only invert canvas Y.
 function w2p(x,y){
   const [ox,oy]=viewOrigin();
   return [(x-ox)*mapCv.width/SIDE,(1-(y-oy)/SIDE)*mapCv.height];
@@ -588,9 +589,15 @@ function drawScene(){
   g.font=(11*dpr)+"px monospace";
   g.fillStyle="#a5bed1";
   const [ox,oy]=viewOrigin();
+  g.fillText("+Y ↑   +X →",6*dpr,15*dpr);
   g.fillText(ox.toFixed(1)+", "+oy.toFixed(1),6*dpr,size-6*dpr);
   g.textAlign="right";
   g.fillText((ox+SIDE).toFixed(1)+", "+(oy+SIDE).toFixed(1),size-6*dpr,15*dpr);
+  const start=car?.start??.8;
+  if(!car?.replay){
+    const label="起点 ("+start.toFixed(1)+", "+start.toFixed(1)+") m";
+    g.fillText(label,size-6*dpr,size-6*dpr);
+  }
   g.textAlign="left";
   if(routeMode==="survey" && car.clearance){
     const d=size*car.clearance/SIDE;
@@ -599,11 +606,11 @@ function drawScene(){
     g.strokeRect(d,d,size-2*d,size-2*d);
     g.setLineDash([]);
   }
-  const start=car?.start??.8;
   if(!car?.replay){
     const [x,y]=w2p(start,start);
     g.strokeStyle="#fff";
-    g.beginPath();g.moveTo(x-8,y);g.lineTo(x+8,y);g.moveTo(x,y-8);g.lineTo(x,y+8);g.stroke();
+    const arm=9*dpr;
+    g.beginPath();g.moveTo(x-arm,y);g.lineTo(x+arm,y);g.moveTo(x,y-arm);g.lineTo(x,y+arm);g.stroke();
   }
   if(mapInfo && displayMode!=="radar"){
     g.fillStyle="#78ffe1";
@@ -620,12 +627,12 @@ function drawScene(){
     const [px, py] = w2p(pose.x, pose.y);
     const mid = pose.src==="odom"?"#efca78":cssVar("--mid");
     g.save();
-    g.translate(px, py); g.rotate(-pose.theta);
+    g.translate(px, py); g.rotate(-pose.theta); g.scale(dpr,dpr);
     g.fillStyle = mid; g.strokeStyle = mid; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(7, 0); g.lineTo(-4, 4.5); g.lineTo(-4, -4.5); g.closePath();
     g.fill(); g.restore();
     g.strokeStyle = "rgba(63,193,201,0.45)";
-    g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(px, py, 5*dpr, 0, Math.PI * 2); g.stroke();
   }
   // Keep short returns visible even where they overlap the vehicle marker.
   if(displayMode!=="map")drawScanOverlay(g);
@@ -641,7 +648,7 @@ function framePoints(){
   if(!lastScan || Date.now()-lastMs.scan>1000)return [];
   if(useProjection())return Date.now()-projectedAt<=600 ? projected.filter(p=>inside(p[0],p[1])) : [];
   const s=lastScan,start=car?.start??.8;
-  const p=pose||{x:start,y:start,theta:0};
+  const p=pose||{x:start,y:start,theta:car?.start_yaw??Math.PI/2};
   const pts=[];
   for(let i=0;i<s.ranges.length;i++){
     const r=s.ranges[i];
