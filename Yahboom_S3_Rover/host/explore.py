@@ -9,8 +9,8 @@ import time
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from calibrate import scan_stats, stamp
-from survey import SurveyBus, clearance_mm
+from calibrate import scan_stats
+from survey import SurveyBus, clearance_mm, require_source
 from control import RosBus, Controller, offline, ZERO
 
 # Match the Dashboard's offline translation speed. A single pulse is 60 mm nominal.
@@ -88,16 +88,9 @@ class World:
             node.create_subscription(cls, name, save, qos)
 
     def read(self):
-        msgs = []
-        for key, age in ((self.map_topic, 3.), ("/mapping_pose", .35), ("/mapping_scan", .45)):
-            if key not in self.latest or self.node.count_publishers(key) != 1:
-                raise ValueError(key + " 缺失或多源")
-            ts, m = self.latest[key]
-            delay = self.node.get_clock().now().nanoseconds / 1e9 - stamp(m)
-            if time.monotonic()-ts > age or not -.1 <= delay <= age:
-                raise ValueError(key + " 已过期")
-            msgs.append(m)
-        m, p, scan = msgs
+        m, p, scan = [require_source(self.node, self.latest, key, limit)
+                      for key, limit in ((self.map_topic, 3.), ("/mapping_pose", .35),
+                                         ("/mapping_scan", .45))]
         ok, nearest = scan_stats(scan)
         if not ok or nearest <= self.clearance + STEP:
             raise ValueError("全周净空不足或雷达覆盖异常")
